@@ -103,12 +103,8 @@ export default function RoutineDetail() {
   /**
    * The week's marks, from the same function the month grid uses.
    *
-   * `useRoutineWeek` did this before and still does it correctly for the
-   * schedule — but it does not guard the routine's **start date** for `daily`
-   * or `daysOfWeek` schedules, so a routine begun in August reported every
-   * earlier day as unanswered. That was invisible while only one week showed;
-   * a month view makes it a page of asserted failures. `markForDay` adds that
-   * one guard, and using it here is what stops the two views disagreeing.
+   * `markForDay` leaves days before the routine's **start date** blank, so a
+   * routine begun in August does not report earlier days as unanswered.
    */
   const strip = useMemo(
     () =>

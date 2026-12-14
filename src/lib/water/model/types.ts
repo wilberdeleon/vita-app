@@ -7,8 +7,7 @@
  *
  * Lives in `src/lib/` rather than `features/water/` because Fuel's Hydration
  * module reads the same state the Water screen does, and features never
- * import each other (CLAUDE.md rule 4) — the same promotion `src/lib/
- * nutrition` and `src/lib/journeyStages.ts` received.
+ * import each other (CLAUDE.md rule 4).
  */
 
 import type { LogDate } from '../../daily/dates';

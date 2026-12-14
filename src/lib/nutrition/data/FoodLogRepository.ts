@@ -1,19 +1,7 @@
 /**
- * The persistence boundary for nutrition.
- *
- * This interface is the swap point. Sprint 2 ships an AsyncStorage
- * implementation because Supabase is architecturally present but not
- * connected — no env vars, no schema, no migrations, no auth flow — and
- * turning it on would mean auth, RLS, sync, and offline conflict handling,
- * which is a backend sprint the founders explicitly ruled out of Sprint 2.
- *
- * When Supabase does arrive, it arrives as a second implementation of this
- * interface. Nothing above this line changes: no screen, no hook, and no
- * calculation ever learns where the data lives.
- *
- * Every method is async even where the current implementation could be
- * synchronous, so a networked implementation is a drop-in rather than a
- * signature change rippling through the app.
+ * The persistence boundary for nutrition. AsyncStorage is the only
+ * implementation; tests inject their own. Nothing above this interface knows
+ * where the data lives.
  */
 
 import type { LogDate } from '../../daily/dates';

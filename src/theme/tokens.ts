@@ -1,7 +1,7 @@
 /**
  * VITA design tokens — extracted from the founder-approved UI reference and
- * brand sheet (July 2026). Interim authority until docs/05-Design-System.md
- * is fully authored.
+ * brand sheet (July 2026). Interim authority until docs/Design-System.md
+ * is finalized in Phase 3.
  *
  * Permanent domain color hierarchy (founder decision, Sprint 0.1):
  * orange = Nutrition/Fuel · blue = Water · purple = Atlas (and peptides,

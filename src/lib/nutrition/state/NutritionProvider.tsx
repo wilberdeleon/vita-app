@@ -138,7 +138,7 @@ export type NutritionContextValue = NutritionState & {
 const NutritionContext = createContext<NutritionContextValue | null>(null);
 
 type Props = PropsWithChildren<{
-  /** Injectable so a Supabase implementation — or a test double — drops in unchanged. */
+  /** Injectable, so tests can use their own. */
   repository?: NutritionRepository;
 }>;
 

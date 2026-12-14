@@ -153,7 +153,6 @@ export {
   usePeptides,
   useResolvedSetup,
   useRoutineForDefinition,
-  useRoutineWeek,
   type PeptidesView,
   type ResolvedSetup,
   type TodayRoutine,

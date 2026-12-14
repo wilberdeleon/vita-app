@@ -14,7 +14,7 @@ type Props = PropsWithChildren<{
  * **Not the default surface any more** (Sprint 5 slice 5.1, founder ruling).
  * Content sits directly on the background unless it genuinely needs grouping;
  * a card is what you reach for when several related things belong together,
- * not what you reach for because content exists. See `docs/05-Design-System.md`
+ * not what you reach for because content exists. See `docs/Design-System.md`
  * → Surface roles. Existing call sites are unchanged and are migrated by the
  * slice that redesigns their screen, never in bulk.
  *

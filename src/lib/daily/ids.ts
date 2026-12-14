@@ -10,7 +10,7 @@
 /**
  * Collision-resistant enough for a local log: a millisecond timestamp plus
  * random suffix. Deliberately not a uuid dependency — ids never leave the
- * device today, and when Supabase arrives it issues its own.
+ * device.
  *
  * The timestamp comes first so ids sort roughly chronologically, which makes
  * a raw storage dump readable without cross-referencing timestamps.

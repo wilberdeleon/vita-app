@@ -7,7 +7,6 @@
  * rounding error across a day of entries.
  */
 
-import type { NutritionFacts } from './types';
 
 /**
  * Calories read as whole numbers. Nobody thinks in tenths of a calorie, and
@@ -46,19 +45,4 @@ export function formatQuantity(value: number): string {
 export function formatPortion(quantity: number, servingLabel: string): string {
   if (quantity === 1) return servingLabel;
   return `${formatQuantity(quantity)} × ${servingLabel}`;
-}
-
-/** The four macro figures as display strings, in one call. */
-export function formatMacros(nutrition: NutritionFacts): {
-  calories: string;
-  protein: string;
-  carbs: string;
-  fat: string;
-} {
-  return {
-    calories: formatCalories(nutrition.calories),
-    protein: formatAmount(nutrition.protein),
-    carbs: formatAmount(nutrition.carbs),
-    fat: formatAmount(nutrition.fat),
-  };
 }

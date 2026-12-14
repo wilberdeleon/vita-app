@@ -35,7 +35,7 @@ type Props = PropsWithChildren<{
  * Glass is for floating navigation, overlays, and genuine layering — the dock
  * is its clearest correct use. It is explicitly not the replacement for the
  * card: the instruction this slice works under is that VITA must not trade
- * card soup for glass soup. See `docs/05-Design-System.md` → Surface roles.
+ * card soup for glass soup. See `docs/Design-System.md` → Surface roles.
  *
  * Two-layer structure (shadow wrapper + clipped inner) rather than one view:
  * `overflow: hidden` (needed to clip the blur/tint to the rounded corners)

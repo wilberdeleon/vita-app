@@ -5,8 +5,7 @@
  * hardcoding protein/carbs/fat — which is how the two screens ended up
  * with independent macro fixtures in the first place.
  *
- * No colors here on purpose: this module stays theme-free, matching
- * `src/lib/journeyStages.ts`. The keys are chosen to match the color token
+ * No colors here on purpose: this module stays theme-free. The keys are chosen to match the color token
  * names, so a consumer resolves the color with `palette[macro.key]`.
  */
 

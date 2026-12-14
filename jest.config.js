@@ -1,7 +1,7 @@
 /**
  * Jest, via Expo's own preset.
  *
- * `jest-expo` is pinned to the SDK (54) for the same reason every other Expo
+ * `jest-expo` is pinned to the Expo SDK for the same reason every other Expo
  * package is: it configures the Babel transform, module resolution, and the
  * React Native environment the app actually runs in, so a test exercises the
  * same module graph Metro builds.

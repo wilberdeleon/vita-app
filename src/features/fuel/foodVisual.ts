@@ -239,10 +239,6 @@ export function classifyFood(name: string): FoodCategory {
   return 'food';
 }
 
-export function categoryVisual(category: FoodCategory): CategoryVisual {
-  return CATEGORY_VISUALS[category];
-}
-
 export type FoodVisual =
   | { kind: 'image'; uri: string; category: FoodCategory }
   | ({ kind: 'icon'; category: FoodCategory } & CategoryVisual);

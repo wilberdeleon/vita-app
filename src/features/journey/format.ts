@@ -29,11 +29,6 @@ export function longDate(iso: string): string {
   return formatLogDateWithYear(toLogDate(new Date(iso)));
 }
 
-/** "Sat, Oct 12 · 7:05 AM". */
-export function dateAndTime(iso: string): string {
-  return `${shortDate(iso)} · ${formatClockTime(iso)}`;
-}
-
 /** "176.0" — the number alone, for when the unit is set beside it. */
 export function weightNumber(kg: number, unit: WeightUnit): string {
   return roundForDisplay(fromKg(kg, unit)).toFixed(1);

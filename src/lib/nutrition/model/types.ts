@@ -7,8 +7,7 @@
  *
  * Lives in `src/lib/` rather than `src/features/fuel/` because both Fuel
  * and Dashboard consume nutrition, and features never import each other
- * (CLAUDE.md rule 4). Same promotion `src/lib/journeyStages.ts` received
- * when Home and Journey needed one shared stage catalog.
+ * (CLAUDE.md rule 4).
  */
 
 /**

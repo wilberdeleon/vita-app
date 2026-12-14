@@ -217,7 +217,7 @@ export type PeptideContextValue = PeptideState & {
 const PeptideContext = createContext<PeptideContextValue | null>(null);
 
 type Props = PropsWithChildren<{
-  /** Injectable so a Supabase implementation — or a test double — drops in unchanged. */
+  /** Injectable, so tests can use their own. */
   repository?: PeptideRepository;
 }>;
 

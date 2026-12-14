@@ -12,8 +12,7 @@
  * timezone- and DST-safe, and a second hand-rolled implementation of "seven
  * days back" is exactly how a week silently shifts for anyone west of London.
  *
- * Monday-first, matching `useRoutineWeek` — the routine strip and the site
- * map must never disagree about which days are "this week".
+ * Monday-first. The routine strip and the site map must never disagree about which days are "this week".
  */
 
 import { fromLogDate, shiftLogDate, type LogDate } from '../../lib/daily';

@@ -41,7 +41,6 @@ export { MACROS, macroHasGoal, type MacroDescriptor, type MacroKey } from './mod
 export {
   formatAmount,
   formatCalories,
-  formatMacros,
   formatPortion,
   formatQuantity,
 } from './model/format';

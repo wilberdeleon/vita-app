@@ -1,17 +1,8 @@
 /**
  * The persistence boundary for Water.
  *
- * The same swap point `FoodLogRepository` is: Sprint 3 ships an AsyncStorage
- * implementation because Supabase is architecturally present but unconnected
- * — no env vars, no schema, no migrations, no auth flow — and turning it on
- * means auth, RLS, sync, and offline conflict handling, which is a backend
- * sprint of its own. When it arrives it arrives as a second implementation of
- * this interface, and no screen, hook, or calculation learns where the data
- * lives.
- *
- * Every method is async even where the current implementation could be
- * synchronous, so a networked implementation is a drop-in rather than a
- * signature change rippling outward.
+ * AsyncStorage is the only implementation; tests inject their own. Nothing
+ * above this interface knows where the data lives.
  */
 
 import type { LogDate } from '../../daily/dates';

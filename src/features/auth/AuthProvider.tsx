@@ -14,11 +14,9 @@ export type AuthState = {
 };
 
 /**
- * Auth architecture only — real Supabase auth arrives in a later sprint.
- * The provider always reports a signed-in mock user so the (vita) shell
- * renders. Enabling real auth means replacing the internals of this file
- * (Supabase session listener + real signIn/signOut); consumers of useAuth()
- * and the routing gate in src/app/index.tsx stay unchanged.
+ * A stand-in, and a release blocker: every user is greeted with this name.
+ * Version 1.0 is proposed without accounts, so Phase 3 replaces this with an
+ * optional name the user enters (docs/Release-Checklist.md).
  */
 const MOCK_USER: AuthUser = {
   id: 'mock-user',
