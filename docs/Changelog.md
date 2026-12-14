@@ -10,12 +10,21 @@ What changed for the people using VITA, and what developers must know. Newest fi
 - Food added while its day was still loading replaced that day's earlier food.
 - Food and water logged around midnight could land on the wrong day.
 - VITA said "Logged" or "Updated" for food, water and peptides even when the save failed.
-- Marking a dose taken could store half the record if storage failed partway. Moving a dose to another day could lose it.
+- Saving twice at once could lose a record: a dose moved between days could vanish from both, and confirming Taken twice recorded two doses.
+- Clearing a routine's day could delete a dose belonging to another routine or another date.
+- **Opening a goals screen and saving before it loaded erased the goals.** Saving Fuel setup also turned an 82 fl oz water goal into 82 mL.
+- Deleting one of two records with the same id could delete both, or bring the other back later. An old unfinished Journey could become active again after finishing a newer one.
+- A photo could be reported deleted while its image stayed on the phone.
+- Doses or answers that could not be read looked deleted or unanswered.
+- When a change failed halfway and could not be undone, VITA said nothing had changed. It now says what it knows, and trying again does not record it twice.
+- A failed Undo said nothing.
 
 **Changed**
 
 - A failed load now says so and offers Try again, instead of looking empty.
 - A change appears on screen once it is stored, not before.
+- A dose that answers a planned day can no longer be moved to another date; clear the day and log it on the right one.
+- A finished Journey's weigh-ins cannot be changed, and no new Journey can start while a saved one can't be read.
 
 **Removed**
 

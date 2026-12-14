@@ -15,7 +15,7 @@ Expo stays on the SDK that the App Store version of Expo Go opens, so a real iPh
 | `src/components` | `ui` (no business logic), `modules` (shared by Home and Fuel), `shell` (dock) |
 | `src/lib/<domain>` | `model` (pure rules), `data` (storage), `state` (provider and hooks) |
 | `src/theme` | Tokens, light and dark |
-| `src/__tests__` | Storage safety across every collection |
+| `src/__tests__` | Storage safety across every collection and screen |
 
 Feature names in code: `dashboard` (shown as Home), `fuel`, `journey`, `water`, `peptides`, `atlas`, `settings`.
 
@@ -42,38 +42,87 @@ Everything is in AsyncStorage under `vita:v1:`. These names and shapes are on pe
 
 **A read that did not succeed is never an empty result.** A new entry once replaced a whole history because it was.
 
-- `lib/daily/storage.ts` tells apart *never written*, *unreadable*, *failed* and *partly invalid*. Only the first is empty.
-- `saveRecords` reads before it writes. If what is there cannot be read, the save fails and nothing changes. Records VITA cannot use stay out of sight and on disk.
-- `lib/daily/safeList.ts` owns each collection. Changes run one at a time against what is stored, and reach the screen only once saved.
-- Every write says whether it worked. A screen must not confirm, vibrate or close on `false`.
-- A provider that could not load sets `loadFailed` (or `failed` in nutrition). Show `LoadFailure`, never an empty state.
+- `lib/daily/storage.ts` tells apart *never written*, *unreadable*, *failed* and *partly unusable*. Only the first is empty; a stored `null` is unreadable.
+- `saveRecords` reads before it writes. If what is there cannot be read, the save is refused. This includes goals.
+- Every write says whether it worked, and `lastFailure()` says why not. A screen must not confirm, vibrate or close on `false`, and shows that message rather than its own "nothing was changed".
+- A provider that could not load sets `loadFailed` (or `failed` in nutrition). Show `LoadFailure`, never an empty state. `someHeld` means there are records it cannot show.
+- A form must not save until the values it edits have loaded. A blank field before that means nothing.
 - Display choices use `readPreference`, which may fall back to a default. Never use it for anything a person recorded.
 
-A new collection goes into the table in `src/__tests__/storageMatrix.test.tsx`.
+A new collection goes into the table in `src/__tests__/storageMatrix.test.tsx`. Overlaps, conflicts and half-finished changes are in `integrity.test.tsx`.
+
+### Who may change what, and when
+
+`lib/daily/safeList.ts` holds **one queue per set of records, shared by the whole app**, not one per provider. Each change waits its turn, reads what is stored at that moment, and is applied to that. A remembered copy is only for display. So a provider that was replaced mid-save, or is out of date, cannot overwrite newer records.
+
+| Queue | Covers |
+|---|---|
+| `JOURNEY_RECORDS` | Journeys, weigh-ins and photo records |
+| `PEPTIDE_HISTORY` | Every administration and every taken/skipped answer (`lib/peptides/state/history.ts`) |
+| The storage key | Each other list, each food or water day, each goal |
+
+Records that change together share a queue, so nothing ever waits for two. Inside one, use the `…Now` methods; the others would wait for themselves.
+
+This covers everything in one running app. It is not a database transaction.
+
+### Records that contradict each other
+
+VITA never guesses which one is right.
+
+| Stored | What happens |
+|---|---|
+| Exact copies | Treated as one |
+| Different records with one id | The first is shown and the others held. None can be changed or deleted, so a hidden one cannot appear in a deleted one's place |
+| A record VITA cannot read | Held. If it shares an id with a readable one, that one is locked too |
+| Two answers for one routine day | Neither is shown; the day is "couldn't load" |
+| An unfinished Journey older than another Journey | Held, and never active again by itself |
+| Any held Journey | No new Journey can start: one may already be active |
+| Fields VITA does not know, or damaged optional ones | Not shown, but carried into every later save. Not possible inside a list whose items have no ids, such as a food's servings |
+
+**Held** means kept on disk, not shown, and mentioned on screen. Resolving them is Phase 2.
 
 ### Changes that touch two records
 
-AsyncStorage has no transactions, so the order is chosen to fail safely, and the first write is undone if the second fails.
+AsyncStorage has no transactions, so the order is chosen to fail safely.
 
 | Change | Order |
 |---|---|
 | Start a Journey | weigh-in, then Journey |
 | Add a photo | copy file, then record |
-| Delete a photo | record, then file |
+| Delete a photo | **file, then record**: a photo is never called deleted while its file remains |
 | Mark taken | administration, then answer |
+| Clear a day | answer, then administration |
 | Move an administration to another day | new day, then old day |
 
-If the app is killed between the two, the undo never runs. See "Known limits".
+If the second step fails, the first is undone, and what the person is told depends on what is known:
+
+| Outcome | Message |
+|---|---|
+| Refused, or undone | Nothing was changed |
+| A save failed and storage could not confirm the result | VITA can't tell whether that was saved |
+| The undo failed too | Some of it may have been saved. Trying again finishes it, and does not record it twice |
+
+What was left half-done is remembered only until the app closes.
+
+### Ownership
+
+- A weigh-in or photo that belongs to a Journey can be added, changed or deleted only while that Journey is stored, readable and active, and not dated before it began. The one exception is the first weigh-in, which `startJourney` writes before its Journey exists.
+- A finished Journey stays finished, and its extensions stay, whatever an out-of-date copy tries to save.
+- A routine's answer may remove an administration only if it is the same routine and the same day.
+- A day has one answer. Confirming it twice records one dose; logging by hand always adds another.
+- **A dose that answers a planned day cannot change date.** Moving it would leave that day answered by a dose on another. Clear the day and log it on the right one.
 
 ### Known limits
 
 For Phase 2:
 
 - **A damaged AsyncStorage index looks like a new install.** The library keeps all small values in one file and, if it cannot parse that file, starts an empty one. VITA cannot tell this from a first launch.
-- **Unreadable collections stay locked** until recovery exists. Trying again helps only if the failure was temporary.
-- An interruption between two records can leave a weigh-in without a Journey, an administration without an answer, an administration on two days, or a photo file without a record. Nothing is lost, but nothing tidies it up.
-- A bad optional field inside a good record (one extension, one vial detail) is dropped when that record is next saved.
-- Journeys cannot be deleted. `saveJourneys` relies on that: it keeps any stored Journey missing from the list it is given. Adding deletion means changing it.
+- **Unreadable collections, goals and contested records stay locked** until recovery exists. Trying again helps only if the failure was temporary.
+- **If the app is closed between two writes**, nothing undoes the first. It can leave a weigh-in without a Journey, an administration without an answer, an administration on two days, or a photo file without a record. Nothing looks for these yet.
+- Deleting an administration from its own screen leaves the day's *Taken* answer behind.
+- A genuine Journey started after the phone's clock was set back, by a version before this one, could be mistaken for an older unfinished one. It would be held, not lost.
+- While the app stays open past midnight, new food and water go to the new day, but the screen shows the old one until the app is reopened.
+- Journeys cannot be deleted. `saveJourneys` keeps any stored Journey missing from its list, so deletion needs its own operation.
 
 ## Rules worth knowing
 
@@ -81,15 +130,15 @@ For Phase 2:
 
 **Weight** is stored in exact kilograms and rounded only for display. Switching units never rewrites an entry. A Journey's weigh-ins cannot be dated before it starts. Weigh-ins with no `journeyId` predate Journeys: kept, not shown.
 
-**Water** stores millilitres and what was typed. Fluid ounces and cups are US customary.
+**Water** stores millilitres and what was typed. A goal keeps the amount and unit it was set in; showing it in another unit never rewrites it. Fluid ounces and cups are US customary.
 
-**Journeys:** one active at a time. Reaching the end date never finishes one. The timeline and milestones are worked out, never stored.
+**Journeys:** one active at a time, and only the most recently started can be. Reaching the end date never finishes one. The timeline and milestones are worked out, never stored.
 
 **Photos** store a relative path, because iOS can move the app's folder. File deletion refuses any path outside VITA's own.
 
 **Food entries are snapshots.** Deleting or changing a food never alters a logged day, and recent foods come from the log. Open Food Facts is asked first for barcodes, then USDA. A barcode must match exactly, and a food missing calories or a macro is not offered. Do not add a `dataType` filter to USDA searches: it fails about half the time. FatSecret is ruled out because its terms forbid keeping what a food log must keep.
 
-**Peptide administrations are snapshots too.** They keep the vial and conversion of that day, so later changes never rewrite history. A day with no answer has no record; VITA never writes "missed". Removing a routine keeps its history. Only the built-in catalogue can label something approved.
+**Peptide administrations are snapshots too.** They keep the vial and conversion of that day, so later changes never rewrite history. A day with no answer has no record; VITA never writes "missed". A day whose answer could not be read is *unknown*, never unanswered, and offers no Taken or Skipped. Removing a routine keeps its history. Only the built-in catalogue can label something approved.
 
 **Routes with an id are reused.** Going from one `/fuel/food/[id]` to another does not remount the screen, so state seeded once would show the previous item. Reset it when the id changes.
 

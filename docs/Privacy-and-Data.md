@@ -31,16 +31,20 @@ As with any request, these services see the phone's network address. Nothing els
 
 **Expo Go and a real build do not share data.** Records made in Expo Go live inside Expo Go and will not appear in a TestFlight or App Store build. The founder's records need export before that move.
 
-**Not everything can be deleted.** There is no "delete all". Photos and weigh-ins in a finished Journey cannot be deleted, nor can a Journey. Records VITA cannot read are kept but not shown, so deletion in Phase 2 must cover them.
+**Not everything can be deleted.** There is no "delete all". Photos and weigh-ins in a finished Journey cannot be deleted, nor can a Journey. Records VITA cannot read, or that contradict each other, are kept but not shown, so deletion in Phase 2 must cover them.
 
-## What VITA guarantees
+**An image can be left behind.** If saving a photo fails and its copy cannot be deleted, VITA says so and tries again while the app is open. After that the copy stays in VITA's photo folder with no record. Phase 2 must find and remove these.
 
-- A failed or damaged read never leads to an overwrite.
-- Nothing is confirmed as saved until it is.
+## What VITA is built to do
+
+Tested with invented records and simulated failures, not on a real device.
+
+- It does not write over records or goals it could not read. It cannot detect every kind of damage: see the storage index under "Known limits" in [Architecture](Architecture.md).
+- It confirms a change only once storage reports it saved, and says so when it cannot tell.
+- It calls a photo deleted only when its own copy of the image is gone. The original in the photo library is never touched.
+- It does not present records it could not read as missing or unanswered.
 - No invented health data appears outside development previews. One exception remains: every user is greeted by the placeholder name.
-- A photo is copied in, the original is never changed, and the copy never leaves the phone.
-
-Limits are in [Architecture](Architecture.md), under "Known limits".
+- It copies a photo in and never changes the original. VITA itself sends the copy nowhere, but **an iOS device backup may include it**; that has not been tested.
 
 ## Permissions
 

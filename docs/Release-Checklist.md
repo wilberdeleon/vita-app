@@ -8,7 +8,7 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 
 **Confirmed**
 
-- [x] A failed read cannot overwrite records (Phase 1)
+- [ ] Phase 1 storage safety accepted after Codex's second review
 - [ ] Export and restore
 - [ ] Delete everything; delete photos and Journeys, finished ones included
 - [ ] The placeholder name in `src/features/auth/AuthProvider.tsx`. Everyone is greeted as the founder
@@ -33,7 +33,7 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 - [ ] **Dose calculator.** Apple accepts these only from manufacturers, hospitals, universities, insurers, pharmacies and other approved bodies, or with regulator approval ([1.4.2](https://developer.apple.com/app-store/review/guidelines/#1.4.2))
 - [ ] **Research catalogue.** 96 entries with no medical or legal review, some already out of date on FDA status ([1.4.1](https://developer.apple.com/app-store/review/guidelines/#1.4.1))
 - [ ] Unit labels on dose screens: "MG" and "ML" are shown in capitals
-- [ ] Readable contrast. Secondary labels are 2.4:1 on light backgrounds; 4.5:1 is the usual minimum
+- [ ] Readable contrast. Tertiary text is 2.4:1 on light backgrounds; 4.5:1 is the usual minimum
 - [ ] Large text: titles cut off and "Journey" breaks in two in the dock
 - [ ] Open Food Facts credit wherever its data appears, not only after a scan
 - [ ] Preview screens and their made-up data out of the release bundle
@@ -58,7 +58,7 @@ An Apple Developer membership, an Expo account, and a decision on who owns both.
 
 ## Dependencies
 
-Last checked 13 December 2026.
+Last checked 14 December 2026.
 
 - **Expo Doctor: 19 of 20.** 15 packages are behind what Expo now recommends for SDK 58 (`expo` 58.0.20 → 58.1.3). Update them together.
 - **`npm audit`: 35 advisories** (2 critical, 7 high, 26 moderate). The critical and high ones are in build and test tools (Expo CLI, Metro, Jest), not code that runs in the app; the moderate ones were not reviewed one by one. Never run `npm audit fix --force`.
