@@ -10,6 +10,7 @@ import {
   ScreenHeader,
   SectionHeader,
   useToast,
+  useUndo,
 } from '../../../components/ui';
 import { LoggedEntryRow } from '../../../features/fuel/components/LoggedEntryRow';
 import {
@@ -28,7 +29,8 @@ const PENDING = '—';
 
 export default function FoodLog() {
   const today = useDailyNutrition();
-  const { removeEntry, restoreEntry, reload } = useNutrition();
+  const { removeEntry, restoreEntry, lastFailure, reload } = useNutrition();
+  const undo = useUndo();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
 
@@ -42,15 +44,13 @@ export default function FoodLog() {
     // not to the end of the list.
     const index = today.entries.findIndex((candidate) => candidate.id === entry.id);
     if (!(await removeEntry(entry.id))) {
-      showToast({ message: "We couldn't remove that. Nothing was changed." });
+      showToast({ message: lastFailure() ?? "We couldn't remove that." });
       return;
     }
     showToast({
       message: `Removed · ${entry.name}`,
       actionLabel: 'Undo',
-      onAction: () => {
-        void restoreEntry(entry, index);
-      },
+      onAction: undo(() => restoreEntry(entry, index), lastFailure),
     });
   };
 

@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toLogDate, type LogDate } from '../../lib/daily';
 import {
+  NO_UNKNOWN_ANSWERS,
   usePeptideContext,
+  type PastHistory,
   type PeptideLogEntry,
   type RoutineDayStatus,
+  type UnknownAnswers,
 } from '../../lib/peptides';
 import { daysInMonth, monthOf, type MonthKey } from './month';
 
 export type MonthActivity = {
   statuses: RoutineDayStatus[];
   logs: PeptideLogEntry[];
+  /** Days whose answer is stored but could not be read. */
+  unknown: UnknownAnswers;
+  /** Something in this month could not be read, though the rest could. */
+  isPartial: boolean;
   isLoading: boolean;
   /** Set when the read failed. Empty and failed are different states. */
   error: string | null;
@@ -19,7 +26,7 @@ export type MonthActivity = {
 };
 
 /** Cached per month, so stepping back and forward again does not re-read. */
-type CacheEntry = { statuses: RoutineDayStatus[]; logs: PeptideLogEntry[] };
+type CacheEntry = PastHistory;
 
 /**
  * One month of history for **every** routine, read on demand.
@@ -140,6 +147,8 @@ export function useMonthHistory(month: MonthKey): MonthActivity {
     () => ({
       statuses: entry?.statuses ?? [],
       logs: entry?.logs ?? [],
+      unknown: entry?.unknown ?? NO_UNKNOWN_ANSWERS,
+      isPartial: entry ? entry.logsIncomplete || entry.unknown.days.size > 0 : false,
       isLoading,
       error,
       retry,

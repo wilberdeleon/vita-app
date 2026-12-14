@@ -31,7 +31,8 @@ type Props = {
   /** Journey's display unit; the weight step opens in it. */
   preferredUnit: WeightUnit;
   /** The only write. Resolves `false` if nothing could be saved. */
-  onBegin: (values: JourneyStartValues) => Promise<boolean>;
+  /** Resolves `null` once stored, or why it was not. */
+  onBegin: (values: JourneyStartValues) => Promise<string | null>;
 };
 
 const STEPS = ['Name', 'Duration', 'Starting weight', 'Review'] as const;
@@ -60,7 +61,7 @@ export function JourneyStartFlow({ today, preferredUnit, onBegin }: Props) {
   const [unit, setUnit] = useState<WeightUnit>(preferredUnit);
   const [weightText, setWeightText] = useState('');
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const validName = normalizeJourneyName(name);
   const plannedEndDate =
@@ -73,11 +74,11 @@ export function JourneyStartFlow({ today, preferredUnit, onBegin }: Props) {
   const begin = async () => {
     if (!validName || !plannedEndDate || !endValid || weight === null || saving) return;
     setSaving(true);
-    setFailed(false);
-    const saved = await onBegin({ name: validName, plannedEndDate, startingWeight: weight, unit });
-    if (!saved) {
+    setFailed(null);
+    const failure = await onBegin({ name: validName, plannedEndDate, startingWeight: weight, unit });
+    if (failure !== null) {
       setSaving(false);
-      setFailed(true);
+      setFailed(failure);
     }
   };
 
@@ -197,7 +198,7 @@ export function JourneyStartFlow({ today, preferredUnit, onBegin }: Props) {
           ))}
           {failed ? (
             <Text style={[styles.hint, { color: surfaces.textSecondary }]}>
-              We couldn't save your Journey. Nothing was recorded — try again.
+              {failed}
             </Text>
           ) : null}
         </View>

@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Button, EmptyState, Screen, ScreenHeader, useToast } from '../../../../components/ui';
+import { Button, EmptyState, Screen, ScreenHeader, useToast, useUndo } from '../../../../components/ui';
 import { FavoriteButton } from '../../../../features/fuel/components/FavoriteButton';
 import { FoodFacts } from '../../../../features/fuel/components/FoodFacts';
 import { FoodIdentity } from '../../../../features/fuel/components/FoodIdentity';
@@ -84,8 +84,9 @@ export default function FoodDetail() {
    */
   const preselectedMeal = parseMealSlot(mealParam);
 
-  const { findFood, addEntry, removeEntry } = useNutrition();
+  const { findFood, addEntry, removeEntry, lastFailure } = useNutrition();
   const { showToast } = useToast();
+  const undo = useUndo();
 
   /**
    * Resolution order: My Foods and favorites first, then the provider cache
@@ -186,16 +187,14 @@ export default function FoodDetail() {
 
     if (!(await addEntry(entry))) {
       setSaving(false);
-      showToast({ message: "We couldn't log that. Nothing was recorded." });
+      showToast({ message: lastFailure() ?? "We couldn't log that." });
       return;
     }
 
     showToast({
       message: `Logged · ${food.name} — ${formatCalories(entry.nutrition.calories)} cal`,
       actionLabel: 'Undo',
-      onAction: () => {
-        void removeEntry(entry.id);
-      },
+      onAction: undo(() => removeEntry(entry.id), lastFailure),
     });
 
     /**

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import {
   Button,
+  LoadFailure,
   NumericField,
   PressableScale,
   Screen,
@@ -90,12 +91,14 @@ function parseGoal(raw: string): number | null {
  * someone's goal is a nutrition recommendation and VITA makes none.
  */
 export default function NutritionGoals() {
-  const { status, targets, updateTargets, failed } = useNutrition();
+  const { status, targets, updateTargets, failed, lastFailure, reload } = useNutrition();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
 
   const [draft, setDraft] = useState<Record<GoalField, string>>({ calories: '', protein: '' });
   const [saving, setSaving] = useState(false);
+  /** Until the stored goals are known a blank field means nothing, so nothing here may be saved. */
+  const ready = status === 'ready' && !failed.targets;
 
   /**
    * Seeded once, when the day has finished loading.
@@ -108,13 +111,13 @@ export default function NutritionGoals() {
    */
   const seeded = useRef(false);
   useEffect(() => {
-    if (seeded.current || status === 'loading') return;
+    if (seeded.current || !ready) return;
     seeded.current = true;
     setDraft({
       calories: targets?.calories !== undefined ? String(targets.calories) : '',
       protein: targets?.protein !== undefined ? String(targets.protein) : '',
     });
-  }, [status, targets]);
+  }, [ready, targets]);
 
   /** A field with text in it that is not a usable number. Blank is fine. */
   const invalid = GOAL_FIELDS.filter(
@@ -124,7 +127,7 @@ export default function NutritionGoals() {
   const configured = hasAnyGoal(targets);
 
   const save = async () => {
-    if (saving || invalid.length > 0) return;
+    if (!ready || saving || invalid.length > 0) return;
     setSaving(true);
 
     const next: Record<string, number> = {};
@@ -138,20 +141,29 @@ export default function NutritionGoals() {
     const goals = Object.keys(next).length > 0 ? next : null;
     const saved = await updateTargets(goals);
     showToast({
-      message: !saved ? "We couldn't save your goals. Try again." : goals ? 'Goals saved' : 'Goals cleared',
+      message: !saved ? (lastFailure() ?? "We couldn't save your goals.") : goals ? 'Goals saved' : 'Goals cleared',
     });
     setSaving(false);
   };
 
   const clear = async () => {
-    if (saving) return;
+    if (!ready || saving) return;
     setSaving(true);
     // Clearing restores *no goal* — never the figures 5.6A removed.
     const cleared = await updateTargets(null);
     if (cleared) setDraft({ calories: '', protein: '' });
-    showToast({ message: cleared ? 'Goals cleared' : "We couldn't clear your goals. Try again." });
+    showToast({ message: cleared ? 'Goals cleared' : (lastFailure() ?? "We couldn't clear your goals.") });
     setSaving(false);
   };
+
+  if (failed.targets) {
+    return (
+      <Screen>
+        <ScreenHeader title="Nutrition Goals" back />
+        <LoadFailure title="Your goals couldn't be loaded" onRetry={() => void reload()} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen keyboardAware>
@@ -162,11 +174,6 @@ export default function NutritionGoals() {
         and Fuel simply shows the total. Carbs and fat are always shown as totals.
       </Text>
 
-      {failed.targets ? (
-        <Text style={[styles.note, { color: surfaces.textSecondary }]}>
-          We couldn't load your saved goals, so these fields are blank. Saving replaces them.
-        </Text>
-      ) : null}
 
       <SectionHeader title="Daily goals" />
 
@@ -192,7 +199,7 @@ export default function NutritionGoals() {
       <Button
         label="Save goals"
         variant="neutral"
-        disabled={saving || invalid.length > 0}
+        disabled={!ready || saving || invalid.length > 0}
         onPress={() => void save()}
         accessibilityLabel="Save goals"
       />

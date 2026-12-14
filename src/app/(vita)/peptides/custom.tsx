@@ -18,7 +18,7 @@ import { useTheme } from '../../../theme/ThemeProvider';
  * compound can back several setups and survives deleting one.
  */
 export default function CustomPeptide() {
-  const { createCustomDefinition, addToRoutine } = usePeptideContext();
+  const { createCustomDefinition, addToRoutine, lastFailure } = usePeptideContext();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
   const [name, setName] = useState('');
@@ -32,7 +32,7 @@ export default function CustomPeptide() {
     const definition = await createCustomDefinition(trimmed);
     const notSaved = () => {
       setSaving(false);
-      showToast({ message: "We couldn't save that. Try again." });
+      showToast({ message: lastFailure() ?? "We couldn't save that." });
     };
     if (!definition) return notSaved();
     /**

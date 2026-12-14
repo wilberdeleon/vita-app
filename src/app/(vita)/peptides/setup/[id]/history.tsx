@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { EmptyState, MissingRecord, Screen, ScreenHeader } from '../../../../../components/ui';
+import { EmptyState, LoadNotice, MissingRecord, Screen, ScreenHeader } from '../../../../../components/ui';
 import { LogRow } from '../../../../../features/peptides/components/LogRow';
 import { formatLogDateLong, type LogDate } from '../../../../../lib/daily';
 import { usePeptideContext, useResolvedSetup, type PeptideLogEntry } from '../../../../../lib/peptides';
@@ -24,7 +24,7 @@ export default function PeptideHistory() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const setupId = decodeURIComponent(id ?? '');
 
-  const { logsForSetup, error, status, loadFailed, reload } = usePeptideContext();
+  const { logsForSetup, error, logsIncomplete, status, loadFailed, reload } = usePeptideContext();
   const resolved = useResolvedSetup(setupId);
   const { surfaces } = useTheme();
 
@@ -61,8 +61,8 @@ export default function PeptideHistory() {
       <ScreenHeader title="History" back />
       <Text style={[styles.name, { color: surfaces.text }]}>{resolved.name}</Text>
 
-      {error ? <Text style={{ color: surfaces.textSecondary }}>{error}</Text> : null}
-      {days.length === 0 ? (
+      {error ? <LoadNotice message={error} onRetry={() => void reload()} /> : null}
+      {days.length === 0 && logsIncomplete ? null : days.length === 0 ? (
         <EmptyState
           icon="time-outline"
           title="Nothing logged yet"

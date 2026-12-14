@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
-import { Button, NumericField, Screen, ScreenHeader, SectionHeader, useToast } from '../../../components/ui';
+import { Button, LoadFailure, NumericField, Screen, ScreenHeader, SectionHeader, useToast } from '../../../components/ui';
 import { UnitSelector } from '../../../features/water/components/UnitSelector';
 import {
   createWaterGoal,
@@ -33,7 +33,7 @@ import { useTheme } from '../../../theme/ThemeProvider';
  * a single segmented control would be a settings panel, which this is not.
  */
 export default function WaterGoalScreen() {
-  const { goal, preferences, setGoal, setUnit, goalLoadFailed } = useWater();
+  const { status, goal, preferences, setGoal, setUnit, goalLoadFailed, lastFailure, reload } = useWater();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
 
@@ -62,6 +62,8 @@ export default function WaterGoalScreen() {
     setAmount(String(goal.amount));
   }, [goal?.amount, goal?.unit, touched]);
 
+  /** Until the stored goal is known, saving could replace one the person has not seen. */
+  const ready = status === 'ready' && !goalLoadFailed;
   const parsed = parseAmount(amount);
   const isEditing = goal !== null;
 
@@ -80,21 +82,31 @@ export default function WaterGoalScreen() {
   };
 
   const save = async () => {
-    if (parsed === null || saving) return;
+    if (!ready || parsed === null || saving) return;
     setSaving(true);
 
     if (!(await setGoal(createWaterGoal(parsed, unit)))) {
       setSaving(false);
-      showToast({ message: "We couldn't save your goal. Try again." });
+      showToast({ message: lastFailure() ?? "We couldn't save your goal." });
       return;
     }
     // Saving here — and only here — moves the display preference, because
     // choosing the unit was an explicit act on this screen.
-    if (unit !== preferences.unit) await setUnit(unit);
+    const unitSaved = unit === preferences.unit || (await setUnit(unit));
 
-    showToast({ message: `Daily goal · ${formatEntered(parsed, unit)}` });
+    const saved = `Daily goal · ${formatEntered(parsed, unit)}`;
+    showToast({ message: unitSaved ? saved : `${saved}. We couldn't change the unit Water shows.` });
     router.back();
   };
+
+  if (goalLoadFailed) {
+    return (
+      <Screen>
+        <ScreenHeader title="Daily Goal" back />
+        <LoadFailure title="Your water goal couldn't be loaded" onRetry={() => void reload()} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
@@ -106,12 +118,6 @@ export default function WaterGoalScreen() {
         Used for your goal and for totals across Water. Entries you've already logged keep the unit you
         entered them in.
       </Text>
-
-      {goalLoadFailed ? (
-        <Text style={[styles.note, { color: surfaces.textSecondary }]}>
-          We couldn't load your saved goal. Saving a new one replaces it.
-        </Text>
-      ) : null}
 
       <SectionHeader title="Your daily goal" />
       <NumericField
@@ -128,7 +134,7 @@ export default function WaterGoalScreen() {
       <Button
         label={isEditing ? 'Save goal' : 'Set goal'}
         color={palette.water}
-        disabled={parsed === null || saving}
+        disabled={!ready || parsed === null || saving}
         onPress={() => void save()}
       />
     </Screen>

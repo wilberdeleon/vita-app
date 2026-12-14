@@ -15,11 +15,14 @@
 
 import { fromLogDate, shiftLogDate, toLogDate, type LogDate } from '../../lib/daily';
 import {
+  NO_UNKNOWN_ANSWERS,
+  isAnswerUnknown,
   routineDayMark,
   statusFor,
   type PeptideSetup,
   type RoutineDayMark,
   type RoutineDayStatus,
+  type UnknownAnswers,
 } from '../../lib/peptides';
 
 /** A year and a zero-based month, the shape `Date` speaks. */
@@ -118,15 +121,18 @@ export function markForDay(
   setup: PeptideSetup,
   statuses: readonly RoutineDayStatus[],
   logDate: LogDate,
+  unknownAnswers: UnknownAnswers = NO_UNKNOWN_ANSWERS,
 ): RoutineDayMark {
   const status = statusFor(statuses, setup.id, logDate);
-  if (!status && setup.startDate && logDate < setup.startDate) return 'not-scheduled';
+  const unknown = isAnswerUnknown(unknownAnswers, setup.id, logDate);
+  if (!status && !unknown && setup.startDate && logDate < setup.startDate) return 'not-scheduled';
 
   return routineDayMark({
     schedule: setup.schedule,
     startDate: setup.startDate,
     logDate,
     status,
+    unknown,
   });
 }
 
@@ -155,13 +161,14 @@ export function countMonth(
   statuses: readonly RoutineDayStatus[],
   key: MonthKey,
   today: LogDate,
+  unknownAnswers: UnknownAnswers = NO_UNKNOWN_ANSWERS,
 ): MonthCounts {
   const counts: MonthCounts = { taken: 0, skipped: 0, noResponse: 0 };
 
   for (const day of daysInMonth(key)) {
     if (day > today) break;
 
-    switch (markForDay(setup, statuses, day)) {
+    switch (markForDay(setup, statuses, day, unknownAnswers)) {
       case 'taken':
         counts.taken += 1;
         break;

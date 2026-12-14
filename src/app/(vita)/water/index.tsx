@@ -8,6 +8,7 @@ import {
   Screen,
   ScreenHeader,
   useToast,
+  useUndo,
 } from '../../../components/ui';
 import { AddWaterSheet } from '../../../features/water/components/AddWaterSheet';
 import { TodayEntries } from '../../../features/water/components/TodayEntries';
@@ -68,7 +69,8 @@ import { useTheme } from '../../../theme/ThemeProvider';
 export default function Water() {
   const today = useWaterToday();
   const week = useWaterWeek();
-  const { addEntry, removeEntry, restoreEntry, reload } = useWater();
+  const { addEntry, removeEntry, restoreEntry, lastFailure, reload } = useWater();
+  const undo = useUndo();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
 
@@ -90,7 +92,7 @@ export default function Water() {
    * Neither fires at all if the repository refused the entry — a vibration
    * that says "saved" over a failed write is worse than no vibration.
    */
-  const log = async (amount: number, unit: VolumeUnit): Promise<boolean> => {
+  const log = async (amount: number, unit: VolumeUnit): Promise<string | null> => {
     const entry = createWaterEntry({ amount, unit });
     const wasMet = today.isGoalMet;
     const saved = await addEntry(entry);
@@ -98,14 +100,14 @@ export default function Water() {
     if (!saved) {
       // The sheet stays open and says so.
       vitaHaptic('warn');
-      return false;
+      return lastFailure() ?? "We couldn't save that.";
     }
 
     const nowMet =
       today.goalMl !== null && today.totalMl + entry.amountMl >= today.goalMl && !wasMet;
     vitaHaptic(nowMet ? 'complete' : 'confirm');
     showToast({ message: `Added · ${formatEntered(amount, unit)}` });
-    return true;
+    return null;
   };
 
   const handleDelete = async (entry: WaterEntry) => {
@@ -113,15 +115,13 @@ export default function Water() {
     // not to the end of the list.
     const index = today.entries.findIndex((candidate) => candidate.id === entry.id);
     if (!(await removeEntry(entry.id))) {
-      showToast({ message: "We couldn't remove that. Nothing was changed." });
+      showToast({ message: lastFailure() ?? "We couldn't remove that." });
       return;
     }
     showToast({
       message: `Removed · ${formatEntered(entry.enteredAmount, entry.enteredUnit)}`,
       actionLabel: 'Undo',
-      onAction: () => {
-        void restoreEntry(entry, index);
-      },
+      onAction: undo(() => restoreEntry(entry, index), lastFailure),
     });
   };
 

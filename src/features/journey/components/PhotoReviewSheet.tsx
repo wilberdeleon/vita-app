@@ -17,7 +17,8 @@ type Props = {
   initialTakenAt: Date;
   journey: Journey;
   onCancel: () => void;
-  onSave: (takenAt: Date) => Promise<boolean>;
+  /** Resolves `null` once stored, or why it was not. */
+  onSave: (takenAt: Date) => Promise<string | null>;
 };
 
 /**
@@ -35,7 +36,7 @@ export function PhotoReviewSheet({ visible, mode, uri, initialTakenAt, journey, 
   const [time, setTime] = useState('');
   const [editingWhen, setEditingWhen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible) return;
@@ -43,7 +44,7 @@ export function PhotoReviewSheet({ visible, mode, uri, initialTakenAt, journey, 
     setTime(toTimeInput(initialTakenAt.toISOString()));
     setEditingWhen(mode === 'edit');
     setSaving(false);
-    setFailed(false);
+    setFailed(null);
   }, [visible, initialTakenAt, mode]);
 
   const when = editingWhen ? whenFromFields(date, time) : initialTakenAt;
@@ -62,10 +63,10 @@ export function PhotoReviewSheet({ visible, mode, uri, initialTakenAt, journey, 
     if (!when || !valid || saving) return;
     setSaving(true);
     Keyboard.dismiss();
-    const saved = await onSave(when);
-    if (!saved) {
+    const failure = await onSave(when);
+    if (failure !== null) {
       setSaving(false);
-      setFailed(true);
+      setFailed(failure);
     }
   };
 
@@ -104,7 +105,7 @@ export function PhotoReviewSheet({ visible, mode, uri, initialTakenAt, journey, 
 
         {failed ? (
           <Text style={[styles.note, { color: surfaces.textSecondary }]}>
-            We couldn't save the photo. Nothing was recorded — try again.
+            {failed}
           </Text>
         ) : null}
 

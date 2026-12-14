@@ -15,6 +15,7 @@ import type {
   ResolvedSetup,
   RoutineDayMark,
   RoutineDayStatus,
+  UnknownAnswers,
 } from '../../lib/peptides';
 import { daysInMonth, markForDay, type MonthCounts, type MonthKey } from './month';
 
@@ -73,6 +74,7 @@ export function monthActivityByDay(
   logs: readonly PeptideLogEntry[],
   month: MonthKey,
   today: LogDate,
+  unknownAnswers?: UnknownAnswers,
 ): Map<LogDate, DayActivity> {
   const byDay = new Map<LogDate, DayActivity>();
 
@@ -83,7 +85,7 @@ export function monthActivityByDay(
     const events: RoutineEvent[] = [];
 
     for (const routine of routines) {
-      const mark = markForDay(routine.setup, statuses, logDate);
+      const mark = markForDay(routine.setup, statuses, logDate, unknownAnswers);
       if (mark === 'not-scheduled') continue;
 
       events.push({
@@ -144,6 +146,8 @@ export function spokenDayActivity(day: DayActivity): string {
   if (day.taken > 0) parts.push(`${day.taken} taken`);
   if (day.skipped > 0) parts.push(`${day.skipped} skipped`);
   if (day.noResponse > 0) parts.push(`${day.noResponse} no response`);
+  const unknown = day.events.filter((event) => event.mark === 'unknown').length;
+  if (unknown > 0) parts.push(`${unknown} couldn't load`);
 
   const count = day.events.length;
   const noun = count === 1 ? 'routine event' : 'routine events';

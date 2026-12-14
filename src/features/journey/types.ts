@@ -60,6 +60,8 @@ export type JourneyWeightActions = {
   removeEntry: (id: string) => Promise<boolean>;
   restoreEntry: (entry: WeightEntry) => Promise<boolean>;
   setUnit: (unit: WeightUnit) => Promise<boolean>;
+  /** Why the last of these did not go through. */
+  lastFailure: () => string | null;
 };
 
 /** What release can do with photos (6.6). Omitted by the preview and by completed Journeys. */

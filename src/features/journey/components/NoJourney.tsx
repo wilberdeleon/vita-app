@@ -11,6 +11,8 @@ import { useJourneyAccent } from './useJourneyAccent';
 type Props = {
   /** Completed Journeys, most recently finished first. */
   past: readonly Journey[];
+  /** `false` while a stored Journey cannot be shown: there may not be none. */
+  invite?: boolean;
   /** Starts the setup flow. Omitted in the read-only preview. */
   onStart?: () => void;
   /** Opens a past Journey's read-only summary. */
@@ -31,30 +33,32 @@ type Props = {
  * Past Journeys appear only when there are some — an empty "Past Journeys"
  * heading would be a section about nothing.
  */
-export function NoJourney({ past, onStart, onOpenPast }: Props) {
+export function NoJourney({ past, invite = true, onStart, onOpenPast }: Props) {
   const { surfaces } = useTheme();
   const accent = useJourneyAccent();
 
   return (
     <View style={styles.root}>
-      <View style={styles.hero}>
-        <View style={styles.path} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <View style={[styles.start, { backgroundColor: accent }]} />
-          <View style={[styles.line, { backgroundColor: accent }]} />
-          <View style={[styles.end, { borderColor: accent }]} />
-        </View>
-        <Text style={[styles.title, { color: surfaces.text }]} accessibilityRole="header">
-          Start a New Journey
-        </Text>
-        <Text style={[styles.body, { color: surfaces.textSecondary }]}>
-          Create a Journey to give your weight, photos and progress a beginning and an end.
-        </Text>
-        {onStart ? (
-          <View style={styles.cta}>
-            <Button variant="neutral" label="Start a New Journey" onPress={onStart} />
+      {invite ? (
+        <View style={styles.hero}>
+          <View style={styles.path} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <View style={[styles.start, { backgroundColor: accent }]} />
+            <View style={[styles.line, { backgroundColor: accent }]} />
+            <View style={[styles.end, { borderColor: accent }]} />
           </View>
-        ) : null}
-      </View>
+          <Text style={[styles.title, { color: surfaces.text }]} accessibilityRole="header">
+            Start a New Journey
+          </Text>
+          <Text style={[styles.body, { color: surfaces.textSecondary }]}>
+            Create a Journey to give your weight, photos and progress a beginning and an end.
+          </Text>
+          {onStart ? (
+            <View style={styles.cta}>
+              <Button variant="neutral" label="Start a New Journey" onPress={onStart} />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
 
       {past.length > 0 ? (
         <View style={styles.past}>

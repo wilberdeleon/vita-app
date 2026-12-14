@@ -55,7 +55,7 @@ export default function PhotoDetail() {
         onPress: () => {
           void (async () => {
             if (await photos.removePhoto(photo.id)) router.back();
-            else Alert.alert('We couldn’t delete this photo', 'Nothing was changed. Try again.');
+            else Alert.alert('We couldn’t delete this photo', photos.lastFailure() ?? undefined);
           })();
         },
       },
@@ -113,7 +113,7 @@ export default function PhotoDetail() {
           onSave={async (takenAt) => {
             const saved = await photos.updateTakenAt(photo.id, takenAt);
             if (saved) setEditing(false);
-            return saved;
+            return saved ? null : (photos.lastFailure() ?? "We couldn't save that.");
           }}
         />
       ) : null}

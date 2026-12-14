@@ -242,9 +242,11 @@ describe('the favorite heart', () => {
   async function mountHeart(reduced: boolean) {
     jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(reduced);
     const tree = await mount(
-      <NutritionProvider repository={memoryRepository()}>
-        <FavoriteButton food={FOOD} />
-      </NutritionProvider>,
+      <ToastProvider>
+        <NutritionProvider repository={memoryRepository()}>
+          <FavoriteButton food={FOOD} />
+        </NutritionProvider>
+      </ToastProvider>,
     );
     return tree;
   }

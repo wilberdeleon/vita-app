@@ -9,6 +9,7 @@ import {
   ScreenHeader,
   SectionHeader,
   useToast,
+  useUndo,
 } from '../../../../components/ui';
 import { contextFromSnapshot, LogForm } from '../../../../features/peptides/components/LogForm';
 import { formatClockTime, formatLogDateLong } from '../../../../lib/daily';
@@ -36,9 +37,10 @@ export default function PeptideLogDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const entryId = decodeURIComponent(id ?? '');
 
-  const { findLog, findDefinition, updateLog, deleteLog, restoreLog, status, loadFailed, reload } =
+  const { findLog, findDefinition, updateLog, deleteLog, restoreLog, status, loadFailed, logsIncomplete, lastFailure, reload } =
     usePeptideContext();
   const { showToast } = useToast();
+  const undo = useUndo();
   const { surfaces } = useTheme();
 
   const [draft, setDraft] = useState<PeptideLogDraft | null>(null);
@@ -52,7 +54,8 @@ export default function PeptideLogDetail() {
         <ScreenHeader title="Log" back />
         <MissingRecord
           isLoading={status === 'loading'}
-          loadFailed={loadFailed}
+          // It may be on a day that could not be read, which is not the same as gone.
+          loadFailed={loadFailed || logsIncomplete}
           title="This log is no longer available"
           body="It may have been deleted already."
           onRetry={() => void reload()}
@@ -71,7 +74,7 @@ export default function PeptideLogDetail() {
     setSaving(true);
     if (!(await updateLog(entry.id, draft))) {
       setSaving(false);
-      showToast({ message: "We couldn't save that. Nothing was changed." });
+      showToast({ message: lastFailure() ?? "We couldn't save that." });
       return;
     }
     showToast({ message: 'Log updated' });
@@ -93,13 +96,13 @@ export default function PeptideLogDetail() {
           void (async () => {
             const removed = entry;
             if (!(await deleteLog(entry.id))) {
-              showToast({ message: "We couldn't delete that log. Nothing was changed." });
+              showToast({ message: lastFailure() ?? "We couldn't delete that log." });
               return;
             }
             showToast({
               message: 'Peptide log deleted',
               actionLabel: 'Undo',
-              onAction: () => void restoreLog(removed),
+              onAction: undo(() => restoreLog(removed), lastFailure),
             });
             router.back();
           })();

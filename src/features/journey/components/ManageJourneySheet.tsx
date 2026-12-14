@@ -14,7 +14,8 @@ type Props = {
   /** Open straight on Extend (from the end-date-reached state). */
   initialMode?: 'menu' | 'extend';
   onClose: () => void;
-  onExtend: (newEnd: string) => Promise<boolean>;
+  /** Resolves `null` once stored, or why it was not. */
+  onExtend: (newEnd: string) => Promise<string | null>;
   /** Asks for confirmation itself. */
   onFinish: () => void;
 };
@@ -56,11 +57,11 @@ export function ManageJourneySheet({ visible, journey, today, initialMode = 'men
   const extend = async () => {
     if (!valid || !newEnd || saving) return;
     setSaving(true);
-    const saved = await onExtend(newEnd);
-    if (saved) onClose();
+    const failure = await onExtend(newEnd);
+    if (failure === null) onClose();
     else {
       setSaving(false);
-      Alert.alert('We couldn’t extend this Journey', 'Nothing was changed. Try again.');
+      Alert.alert('We couldn’t extend this Journey', failure);
     }
   };
 

@@ -26,8 +26,8 @@ type Props = {
   /** The user's saved display unit. The sheet opens in it, and never writes it. */
   preferredUnit: VolumeUnit;
   onClose: () => void;
-  /** Resolves false when the entry could not be persisted. */
-  onLog: (amount: number, unit: VolumeUnit) => Promise<boolean>;
+  /** Resolves `null` once stored, or why it was not. */
+  onLog: (amount: number, unit: VolumeUnit) => Promise<string | null>;
 };
 
 /**
@@ -91,7 +91,7 @@ export function AddWaterSheet({ visible, preferredUnit, onClose, onLog }: Props)
   const [custom, setCustom] = useState('');
   const [showCustom, setShowCustom] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   /**
    * Every open starts from the saved preference and a clean slate.
@@ -106,7 +106,7 @@ export function AddWaterSheet({ visible, preferredUnit, onClose, onLog }: Props)
       setCustom('');
       setShowCustom(false);
       setSaving(false);
-      setFailed(false);
+      setFailed(null);
     }
   }, [visible, preferredUnit]);
 
@@ -115,18 +115,18 @@ export function AddWaterSheet({ visible, preferredUnit, onClose, onLog }: Props)
   const log = async (amount: number) => {
     if (saving) return;
     setSaving(true);
-    setFailed(false);
+    setFailed(null);
     // The sheet is about to go; the keyboard must not outlive it.
     Keyboard.dismiss();
-    const saved = await onLog(amount, unit);
+    const failure = await onLog(amount, unit);
     // A failed write leaves the sheet open with the amount intact, so the
     // user can try again rather than discovering later that nothing saved.
-    if (saved) {
+    if (failure === null) {
       onClose();
       return;
     }
     setSaving(false);
-    setFailed(true);
+    setFailed(failure);
   };
 
   /**
@@ -248,7 +248,7 @@ export function AddWaterSheet({ visible, preferredUnit, onClose, onLog }: Props)
       {/* Said here because a toast would appear behind the open sheet. */}
       {failed ? (
         <Text style={[styles.note, { color: surfaces.textSecondary }]} accessibilityRole="alert">
-          We couldn't save that. Nothing was recorded — try again.
+          {failed}
         </Text>
       ) : null}
     </VitaSheet>

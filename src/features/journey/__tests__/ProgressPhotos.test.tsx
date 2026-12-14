@@ -214,7 +214,7 @@ describe('adding a progress photo', () => {
     await choose(tree, 0);
     await press(tree, 'Save Photo');
     expect(await storedPhotos()).toEqual([]);
-    expect(text(tree)).toContain("We couldn't save the photo. Nothing was recorded — try again.");
+    expect(text(tree)).toContain("We couldn't save that photo. Nothing was saved.");
   });
 });
 

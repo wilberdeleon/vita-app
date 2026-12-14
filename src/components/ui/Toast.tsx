@@ -35,6 +35,7 @@ const ToastContext = createContext<ToastContextValue | null>(null);
  */
 const PLAIN_DURATION = 2600;
 const ACTION_DURATION = 6000;
+const LONG_MESSAGE = 60;
 
 /**
  * The confirmation surface for actions that complete instantly — logging a
@@ -111,7 +112,11 @@ export function ToastProvider({ children }: PropsWithChildren) {
           useNativeDriver: true,
         }).start();
       }
-      timer.current = setTimeout(hideToast, options.actionLabel ? ACTION_DURATION : PLAIN_DURATION);
+      timer.current = setTimeout(
+        hideToast,
+        // A failure that has to explain itself takes as long to read as an action takes to reach.
+        options.actionLabel || options.message.length > LONG_MESSAGE ? ACTION_DURATION : PLAIN_DURATION,
+      );
     },
     [anim, clearTimer, hideToast, reducedMotion],
   );
@@ -155,7 +160,7 @@ export function ToastProvider({ children }: PropsWithChildren) {
               },
             ]}
           >
-            <Text style={styles.message} numberOfLines={2}>
+            <Text style={styles.message} numberOfLines={4}>
               {toast.message}
             </Text>
             {toast.actionLabel ? (
@@ -174,6 +179,22 @@ export function ToastProvider({ children }: PropsWithChildren) {
         </Animated.View>
       ) : null}
     </ToastContext.Provider>
+  );
+}
+
+/**
+ * What an *Undo* should do: run it, and say so if it did not work. Someone who
+ * tapped Undo believes it happened unless told otherwise.
+ */
+export function useUndo() {
+  const { showToast } = useToast();
+  return useCallback(
+    (undo: () => Promise<boolean>, why: () => string | null) => () => {
+      void undo().then((done) => {
+        if (!done) showToast({ message: ["We couldn't undo that.", why()].filter(Boolean).join(' ') });
+      });
+    },
+    [showToast],
   );
 }
 

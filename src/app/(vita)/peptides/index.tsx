@@ -5,10 +5,12 @@ import { StyleSheet, Text, View } from 'react-native';
 import {
   Button,
   LoadFailure,
+  LoadNotice,
   PressableScale,
   Screen,
   ScreenHeader,
   useToast,
+  useUndo,
 } from '../../../components/ui';
 import { ActivityLink } from '../../../features/peptides/components/ActivityLink';
 import { NeedsSetupNotice } from '../../../features/peptides/components/NeedsSetupNotice';
@@ -70,9 +72,11 @@ import { useTheme } from '../../../theme/ThemeProvider';
  */
 export default function Peptides() {
   const peptides = usePeptides();
-  const { today, markTaken, markSkipped, clearRoutineDay, restoreRoutineDay, logsForSetup, reload } =
+  const { today, markTaken, markSkipped, clearRoutineDay, restoreRoutineDay, logsForSetup, lastFailure, reload } =
     usePeptideContext();
   const { showToast } = useToast();
+  const undo = useUndo();
+  const why = () => lastFailure() ?? "We couldn't save that.";
   const { surfaces } = useTheme();
 
   const [taking, setTaking] = useState<TodayRoutineModel | null>(null);
@@ -83,7 +87,7 @@ export default function Peptides() {
   const skip = async (item: TodayRoutineModel) => {
     if (!(await markSkipped(item.setup.id, today))) {
       vitaHaptic('warn');
-      showToast({ message: "We couldn't save that. Nothing was recorded." });
+      showToast({ message: why() });
       return;
     }
     // One haptic per completed state change. Peptides had none before 5.4;
@@ -103,19 +107,20 @@ export default function Peptides() {
   const change = async (item: TodayRoutineModel) => {
     const removed = await clearRoutineDay(item.setup.id, today);
     if (!removed) {
-      showToast({ message: "We couldn't change that. Nothing was changed." });
+      showToast({ message: why() });
       return;
     }
     showToast({
       message: `${item.name} · today cleared`,
       actionLabel: 'Undo',
-      onAction: () => void restoreRoutineDay(removed.status, removed.log),
+      onAction: undo(() => restoreRoutineDay(removed.status, removed.log), lastFailure),
     });
   };
 
   const scheduled = peptides.today;
   const unanswered = scheduled.filter((item) => item.mark === 'unconfirmed').length;
-  const answered = scheduled.length - unanswered;
+  const unknown = scheduled.filter((item) => item.mark === 'unknown').length;
+  const answered = scheduled.length - unanswered - unknown;
 
   /**
    * The header's one factual line.
@@ -127,11 +132,15 @@ export default function Peptides() {
     ? null
     : scheduled.length === 0
       ? 'Nothing scheduled today'
-      : unanswered === 0
+      : unanswered + unknown === 0
         ? 'All answered'
-        : answered > 0
-          ? `${unanswered} scheduled today · ${answered} answered`
-          : `${unanswered} scheduled today`;
+        : [
+            unanswered > 0 ? `${unanswered} scheduled today` : null,
+            answered > 0 ? `${answered} answered` : null,
+            unknown > 0 ? `${unknown} couldn't be loaded` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ');
 
   const hasRoutines = !peptides.isEmpty && !peptides.isLoading && !peptides.loadFailed;
 
@@ -162,7 +171,7 @@ export default function Peptides() {
       {peptides.loadFailed && !peptides.isLoading ? (
         <LoadFailure title="Your routines couldn't be loaded" onRetry={() => void reload()} />
       ) : peptides.error ? (
-        <Text style={[styles.error, { color: palette.fat }]}>{peptides.error}</Text>
+        <LoadNotice message={peptides.error} onRetry={() => void reload()} />
       ) : null}
 
       {/*
@@ -359,7 +368,7 @@ export default function Peptides() {
             // over a failed save is worse than none.
             vitaHaptic(entry ? 'confirm' : 'warn');
             if (entry) showToast({ message: `${routine.name} · recorded` });
-            return entry !== null;
+            return entry ? null : why();
           }}
         />
       ) : null}
@@ -460,8 +469,5 @@ const styles = StyleSheet.create({
   noteBody: {
     ...typography.caption,
     fontSize: 14.5,
-  },
-  error: {
-    ...typography.caption,
   },
 });

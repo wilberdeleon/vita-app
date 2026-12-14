@@ -351,7 +351,9 @@ describe('the shared water goal', () => {
     const fuelField = setup.root
       .findAllByType(TextInput)
       .find((node) => /^Daily water goal/.test(String(node.props.accessibilityLabel ?? '')));
-    expect(fuelField?.props.value).toBe('8');
+    // …in the unit its label names: 8 cups is 64 fl oz.
+    expect(fuelField?.props.accessibilityLabel).toContain('fl oz');
+    expect(fuelField?.props.value).toBe('64');
   });
 
   it('shows Water’s progress on Fuel once a goal exists', async () => {

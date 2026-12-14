@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import {
+  LoadNotice,
   MissingRecord,
   PressableScale,
   Screen,
@@ -109,8 +110,8 @@ export default function PeptideActivity() {
 
   const rows = useMemo(() => monthGrid(month), [month]);
   const byDay = useMemo(
-    () => monthActivityByDay(routines, history.statuses, history.logs, month, today),
-    [routines, history.statuses, history.logs, month, today],
+    () => monthActivityByDay(routines, history.statuses, history.logs, month, today, history.unknown),
+    [routines, history.statuses, history.logs, history.unknown, month, today],
   );
   const counts = useMemo(() => countAllRoutines(byDay), [byDay]);
 
@@ -231,6 +232,10 @@ export default function PeptideActivity() {
             <Text style={[styles.retry, { color: palette.peptide }]}>Try again</Text>
           </PressableScale>
         </View>
+      ) : null}
+
+      {history.isPartial ? (
+        <LoadNotice message="Some of this month couldn't be loaded." onRetry={history.retry} />
       ) : null}
 
       {selectedDay ? <SelectedDay day={selectedDay} /> : null}

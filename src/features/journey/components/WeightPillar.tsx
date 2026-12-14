@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Button, PressableScale, SectionHeader, SegmentedTabs, useToast } from '../../../components/ui';
+import { Button, PressableScale, SectionHeader, SegmentedTabs, useToast, useUndo } from '../../../components/ui';
 import { vitaHaptic } from '../../../lib/haptics';
 import { WEIGHT_UNITS, latestEntry, type WeightEntry, type WeightUnit } from '../../../lib/journey';
 import { spacing, typography } from '../../../theme/tokens';
@@ -57,6 +57,8 @@ type Props = {
 export function WeightPillar({ data, actions, showFuture = false, historyOnly = false, journeyStart }: Props) {
   const [sheet, setSheet] = useState<{ open: boolean; entry: WeightEntry | null }>({ open: false, entry: null });
   const { showToast } = useToast();
+  const undo = useUndo();
+  const why = () => actions!.lastFailure() ?? "We couldn't save that.";
 
   const openLog = actions ? () => setSheet({ open: true, entry: null }) : undefined;
   const openEdit = actions ? (entry: WeightEntry) => setSheet({ open: true, entry }) : undefined;
@@ -65,13 +67,17 @@ export function WeightPillar({ data, actions, showFuture = false, historyOnly = 
   const log = async (weight: number, unit: WeightUnit, loggedAt: Date) => {
     const saved = await actions!.addEntry(weight, unit, loggedAt);
     vitaHaptic(saved ? 'confirm' : 'warn');
-    return saved;
+    return saved ? null : why();
   };
 
   const update = async (id: string, changes: Parameters<JourneyWeightActions['updateEntry']>[1]) => {
     const saved = await actions!.updateEntry(id, changes);
     vitaHaptic(saved ? 'confirm' : 'warn');
-    return saved;
+    return saved ? null : why();
+  };
+
+  const setUnit = async (unit: WeightUnit) => {
+    if (!(await actions!.setUnit(unit))) showToast({ message: why() });
   };
 
   const remove = (entry: WeightEntry) => {
@@ -80,13 +86,13 @@ export function WeightPillar({ data, actions, showFuture = false, historyOnly = 
       const removed = await actions!.removeEntry(entry.id);
       if (!removed) {
         vitaHaptic('warn');
-        showToast({ message: "We couldn't delete that entry. Nothing was changed." });
+        showToast({ message: why() });
         return;
       }
       showToast({
         message: 'Weight entry deleted',
         actionLabel: 'Undo',
-        onAction: () => void actions!.restoreEntry(entry),
+        onAction: undo(() => actions!.restoreEntry(entry), actions!.lastFailure),
       });
     })();
   };
@@ -100,7 +106,7 @@ export function WeightPillar({ data, actions, showFuture = false, historyOnly = 
           data={data}
           onLog={openLog}
           onEdit={openEdit}
-          onUnit={actions ? (unit) => void actions.setUnit(unit) : undefined}
+          onUnit={actions ? (unit) => void setUnit(unit) : undefined}
           showFuture={showFuture}
           historyOnly={historyOnly}
         />

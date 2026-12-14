@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import {
   Button,
@@ -7,6 +7,7 @@ import {
   Screen,
   ScreenHeader,
   useToast,
+  useUndo,
 } from '../../../../components/ui';
 import { FavoriteButton } from '../../../../features/fuel/components/FavoriteButton';
 import { FoodFacts } from '../../../../features/fuel/components/FoodFacts';
@@ -55,10 +56,19 @@ export default function EditLogEntry() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const entryId = decodeURIComponent(id ?? '');
 
-  const { entries, findFood, updateEntry, removeEntry, restoreEntry, status, failed, reload } = useNutrition();
+  const { entries, logDate, lastFailure, findFood, updateEntry, removeEntry, restoreEntry, status, failed, reload } = useNutrition();
   const { showToast } = useToast();
+  const undo = useUndo();
 
-  const entry = entries.find((candidate) => candidate.id === entryId);
+  /*
+   * Kept from the last time it was listed. If the day changes while this is
+   * open the entry leaves the list, but it is still the one being edited.
+   */
+  const listed = entries.find((candidate) => candidate.id === entryId);
+  const opened = useRef(listed);
+  if (listed) opened.current = listed;
+  const entry =
+    listed ?? (opened.current?.id === entryId && opened.current.logDate !== logDate ? opened.current : undefined);
 
   // Resolved once from the entry, so the serving list is stable across
   // re-renders while the user is adjusting quantity.
@@ -155,7 +165,7 @@ export default function EditLogEntry() {
     });
     if (!saved) {
       setSaving(false);
-      showToast({ message: "We couldn't save that. Nothing was changed." });
+      showToast({ message: lastFailure() ?? "We couldn't save that." });
       return;
     }
 
@@ -168,15 +178,13 @@ export default function EditLogEntry() {
   const handleRemove = async () => {
     const index = entries.findIndex((candidate) => candidate.id === entry.id);
     if (!(await removeEntry(entry.id))) {
-      showToast({ message: "We couldn't remove that. Nothing was changed." });
+      showToast({ message: lastFailure() ?? "We couldn't remove that." });
       return;
     }
     showToast({
       message: `Removed · ${entry.name}`,
       actionLabel: 'Undo',
-      onAction: () => {
-        void restoreEntry(entry, index);
-      },
+      onAction: undo(() => restoreEntry(entry, index), lastFailure),
     });
     router.back();
   };

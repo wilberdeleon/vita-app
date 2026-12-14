@@ -67,7 +67,9 @@ export function TodayRoutine({ routine, takenAt, onTaken, onSkipped, onChange, o
       ? `Taken${takenAt ? ` · ${formatClockTime(takenAt)}` : ''}`
       : routine.mark === 'skipped'
         ? 'Skipped'
-        : 'Scheduled today';
+        : routine.mark === 'unknown'
+          ? "Today's answer couldn't be loaded"
+          : 'Scheduled today';
 
   const stateColor =
     routine.mark === 'taken'
@@ -121,7 +123,7 @@ export function TodayRoutine({ routine, takenAt, onTaken, onSkipped, onChange, o
         >
           <Text style={[styles.changeLabel, { color: palette.peptide }]}>Change</Text>
         </PressableScale>
-      ) : (
+      ) : routine.mark === 'unknown' ? null : (
         <View style={styles.actions}>
           {/* Wrapped: `PressableScale` applies its style to an inner view, so
               a flex handed to it never reaches this row. Deferred to 5.7. */}

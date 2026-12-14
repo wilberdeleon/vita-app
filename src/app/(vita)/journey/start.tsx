@@ -2,6 +2,7 @@ import { Redirect, router } from 'expo-router';
 import { LoadFailure, Screen, ScreenHeader } from '../../../components/ui';
 import { todayLogDate } from '../../../lib/daily';
 import { useJourneys, useWeight } from '../../../lib/journey';
+import { JourneyHeld } from '../../../features/journey/components/JourneyHeld';
 import { JourneyStartFlow } from '../../../features/journey/components/JourneyStartFlow';
 
 /**
@@ -32,6 +33,15 @@ export default function StartJourney() {
     );
   }
 
+  if (journeys.someHeld) {
+    return (
+      <Screen>
+        <ScreenHeader title="New Journey" close />
+        <JourneyHeld onRetry={() => void journeys.reload()} />
+      </Screen>
+    );
+  }
+
   return (
     <Screen keyboardAware>
       <ScreenHeader title="New Journey" close />
@@ -40,9 +50,9 @@ export default function StartJourney() {
         preferredUnit={weight.unit}
         onBegin={async ({ name, plannedEndDate, startingWeight, unit }) => {
           const journey = await journeys.startJourney({ name, plannedEndDate, startingWeight, unit });
-          if (!journey) return false;
+          if (!journey) return journeys.lastFailure() ?? "We couldn't save your Journey.";
           router.dismissTo('/journey');
-          return true;
+          return null;
         }}
       />
     </Screen>

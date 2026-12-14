@@ -60,11 +60,13 @@ export function RoutineDaySheet({
 
   const scheduled = mark !== 'not-scheduled';
   const answered = mark === 'taken' || mark === 'skipped';
-  const canAnswer = scheduled && when !== 'future';
+  /** A stored answer could not be read. It may already say Taken, so none is offered. */
+  const unknown = mark === 'unknown';
+  const canAnswer = scheduled && !unknown && when !== 'future';
 
   const context = !scheduled
     ? 'Not scheduled'
-    : when === 'future'
+    : when === 'future' && !unknown
       ? 'Scheduled'
       : routineDayMarkLabel(mark);
 
@@ -125,7 +127,13 @@ export function RoutineDaySheet({
             </Pressable>
           ) : null}
 
-          {when === 'future' && scheduled ? (
+          {unknown ? (
+            <Text style={[styles.note, { color: surfaces.textTertiary }]}>
+              This day's saved answer couldn't be read, so it can't be changed yet. VITA has kept it.
+            </Text>
+          ) : null}
+
+          {when === 'future' && scheduled && !unknown ? (
             <Text style={[styles.note, { color: surfaces.textTertiary }]}>
               You can record this on the day.
             </Text>

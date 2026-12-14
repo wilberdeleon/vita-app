@@ -36,8 +36,8 @@ type Props = {
   /** Recent history, only to show what was recorded last. Never a default. */
   history: readonly PeptideLogEntry[];
   onCancel: () => void;
-  /** Resolves whether it was stored. On `false` the sheet stays open with everything typed. */
-  onConfirm: (draft: PeptideLogDraft) => Promise<boolean>;
+  /** Resolves `null` once stored, or why it was not. Then the sheet stays open with everything typed. */
+  onConfirm: (draft: PeptideLogDraft) => Promise<string | null>;
 };
 
 /**
@@ -146,12 +146,12 @@ export function TakenSheet({
   const previous = lastRecordedSite(history);
 
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const confirm = async () => {
     if (!valid || saving) return;
     setSaving(true);
-    setFailed(false);
+    setFailed(null);
 
     /**
      * Now, as local wall-clock time.
@@ -163,7 +163,7 @@ export function TakenSheet({
     const now = new Date();
     const loggedAt = fromDateAndTime(logDate, time.trim()) ?? now.toISOString();
 
-    const saved = await onConfirm({
+    const failure = await onConfirm({
       authoredAmount: parsed,
       authoredUnit: unit,
       loggedAt,
@@ -171,9 +171,9 @@ export function TakenSheet({
       ...(notes.trim() ? { notes: notes.trim() } : {}),
     });
     // Once stored, the screen closes this sheet.
-    if (saved) return;
+    if (failure === null) return;
     setSaving(false);
-    setFailed(true);
+    setFailed(failure);
   };
 
   return (
@@ -288,7 +288,7 @@ export function TakenSheet({
 
           {failed ? (
             <Text style={[styles.failed, { color: surfaces.textSecondary }]} accessibilityRole="alert">
-              We couldn't save that. Nothing was recorded — try again.
+              {failed}
             </Text>
           ) : null}
           <Button

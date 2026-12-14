@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet } from 'react-native';
+import { useToast } from '../../../components/ui';
 import { useNutrition, type VitaFood } from '../../../lib/nutrition';
 import { motion, palette, radii, spacing } from '../../../theme/tokens';
 import { useTheme } from '../../../theme/ThemeProvider';
@@ -36,7 +37,8 @@ type Props = {
  * does **not** open Food Detail.
  */
 export function FavoriteButton({ food, size = 22, withSurface = false }: Props) {
-  const { isFavorite, toggleFavorite } = useNutrition();
+  const { isFavorite, toggleFavorite, lastFailure } = useNutrition();
+  const { showToast } = useToast();
   const { surfaces } = useTheme();
   const reducedMotion = useReducedMotion();
   const favorited = isFavorite(food.vitaId);
@@ -95,7 +97,10 @@ export function FavoriteButton({ food, size = 22, withSurface = false }: Props) 
     <Pressable
       hitSlop={10}
       onPress={() => {
-        void toggleFavorite(food);
+        // It resolves what is stored now, so *no change* means it was not saved.
+        void toggleFavorite(food).then((stored) => {
+          if (stored === favorited) showToast({ message: lastFailure() ?? "We couldn't save that favorite." });
+        });
       }}
       accessibilityRole="button"
       accessibilityState={{ selected: favorited }}

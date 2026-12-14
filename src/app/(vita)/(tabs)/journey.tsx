@@ -1,11 +1,12 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActionSheetIOS, Alert, Platform } from 'react-native';
-import { LoadFailure, Screen, ScreenHeader } from '../../../components/ui';
-import { todayLogDate } from '../../../lib/daily';
+import { LoadFailure, LoadNotice, Screen, ScreenHeader } from '../../../components/ui';
+import { SOME_HELD, todayLogDate } from '../../../lib/daily';
 import { entriesForJourney, useJourneys, usePhotos, useWeight } from '../../../lib/journey';
 import { JourneyView } from '../../../features/journey/components/JourneyView';
 import { ManageJourneySheet } from '../../../features/journey/components/ManageJourneySheet';
+import { JourneyHeld } from '../../../features/journey/components/JourneyHeld';
 import { NoJourney } from '../../../features/journey/components/NoJourney';
 import { PhotoReviewSheet } from '../../../features/journey/components/PhotoReviewSheet';
 import { acquirePhoto, type PhotoSource } from '../../../features/journey/photoAcquisition';
@@ -77,8 +78,10 @@ export default function Journey() {
     return (
       <Screen dockClearance>
         <ScreenHeader title="My Journey" settings />
+        {journeys.someHeld ? <JourneyHeld onRetry={() => void journeys.reload()} /> : null}
         <NoJourney
           past={journeys.past}
+          invite={!journeys.someHeld}
           onStart={() => router.push('/journey/start')}
           onOpenPast={(journey) => router.push(`/journey/${journey.id}`)}
         />
@@ -117,7 +120,7 @@ export default function Journey() {
     setManage((current) => ({ ...current, open: false }));
     void (async () => {
       if (await journeys.finishJourney(active.id)) router.push(`/journey/${active.id}`);
-      else Alert.alert('We couldn’t finish this Journey', 'Nothing was changed. Try again.');
+      else Alert.alert('We couldn’t finish this Journey', journeys.lastFailure() ?? undefined);
     })();
   };
   const confirmFinish = () =>
@@ -131,6 +134,14 @@ export default function Journey() {
       <ScreenHeader title="My Journey" settings />
       {photos.loadFailed ? (
         <LoadFailure title="Your progress photos couldn't be loaded" onRetry={() => void photos.reload()} />
+      ) : journeys.someHeld || weight.someHeld || photos.someHeld ? (
+        <LoadNotice
+          message={SOME_HELD}
+          onRetry={() => {
+            void journeys.reload();
+            void photos.reload();
+          }}
+        />
       ) : null}
       <JourneyView
         key={active.id}
@@ -149,6 +160,7 @@ export default function Journey() {
           removeEntry: weight.removeEntry,
           restoreEntry: weight.restoreEntry,
           setUnit: weight.setUnit,
+          lastFailure: weight.lastFailure,
         }}
         photoActions={{ onAdd: addPhoto }}
         onOpenPhoto={(photo) => router.push(`/journey/photo/${photo.id}`)}
@@ -162,7 +174,9 @@ export default function Journey() {
         journey={active}
         today={today}
         onClose={() => setManage((current) => ({ ...current, open: false }))}
-        onExtend={(newEnd) => journeys.extendJourney(active.id, newEnd)}
+        onExtend={async (newEnd) =>
+          (await journeys.extendJourney(active.id, newEnd)) ? null : (journeys.lastFailure() ?? "We couldn't save that.")
+        }
         onFinish={finish}
       />
       <PhotoReviewSheet
@@ -173,10 +187,10 @@ export default function Journey() {
         journey={active}
         onCancel={() => setPending(null)}
         onSave={async (takenAt) => {
-          if (!pending) return false;
+          if (!pending) return null;
           const saved = await photos.addPhoto({ journeyId: ownerId, sourceUri: pending.uri, mimeType: pending.mimeType, takenAt });
           if (saved) setPending(null);
-          return saved !== null;
+          return saved ? null : (photos.lastFailure() ?? "We couldn't save that photo.");
         }}
       />
     </Screen>

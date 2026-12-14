@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import {
+  LoadNotice,
   MissingRecord,
   PressableScale,
   Screen,
@@ -98,8 +99,8 @@ export default function MonthlyActivity() {
   const currentMonth = monthOf(today);
   const rows = useMemo(() => monthGrid(month), [month]);
   const counts = useMemo(
-    () => (resolved ? countMonth(resolved.setup, activity.statuses, month, today) : null),
-    [resolved, activity.statuses, month, today],
+    () => (resolved ? countMonth(resolved.setup, activity.statuses, month, today, activity.unknown) : null),
+    [resolved, activity.statuses, activity.unknown, month, today],
   );
 
   /**
@@ -147,7 +148,7 @@ export default function MonthlyActivity() {
   const atEarliest = compareMonths(month, floor) <= 0;
   const atCurrent = compareMonths(month, currentMonth) >= 0;
 
-  const selectedMark = selected ? markForDay(setup, activity.statuses, selected) : null;
+  const selectedMark = selected ? markForDay(setup, activity.statuses, selected, activity.unknown) : null;
   const selectedLogs = selected
     ? routineLogs.filter((entry) => entry.logDate === selected)
     : [];
@@ -224,7 +225,7 @@ export default function MonthlyActivity() {
             {row.map((logDate, cellIndex) => {
               if (!logDate) return <View key={`blank-${cellIndex}`} style={styles.cell} />;
 
-              const mark = markForDay(setup, activity.statuses, logDate);
+              const mark = markForDay(setup, activity.statuses, logDate, activity.unknown);
               const isToday = logDate === today;
               const hasLog = routineLogs.some((entry) => entry.logDate === logDate);
               // A blank day with nothing recorded has nothing to show, so it
@@ -260,6 +261,10 @@ export default function MonthlyActivity() {
             <Text style={[styles.retry, { color: palette.peptide }]}>Try again</Text>
           </PressableScale>
         </View>
+      ) : null}
+
+      {activity.isPartial ? (
+        <LoadNotice message="Some of this month couldn't be loaded." onRetry={activity.retry} />
       ) : null}
 
       {/* Only when a day is chosen — the month opens clean. */}

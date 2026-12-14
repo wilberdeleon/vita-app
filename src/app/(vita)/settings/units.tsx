@@ -1,5 +1,5 @@
 import { StyleSheet, Text } from 'react-native';
-import { Screen, ScreenHeader, SectionHeader } from '../../../components/ui';
+import { Screen, ScreenHeader, SectionHeader, useToast } from '../../../components/ui';
 import { UnitSelector } from '../../../features/water/components/UnitSelector';
 import { useWater } from '../../../lib/water';
 import { spacing, typography } from '../../../theme/tokens';
@@ -32,7 +32,8 @@ import { useTheme } from '../../../theme/ThemeProvider';
  * `src/lib/preferences/model/types.ts`.
  */
 export default function Units() {
-  const { preferences, setUnit } = useWater();
+  const { preferences, setUnit, lastFailure } = useWater();
+  const { showToast } = useToast();
   const { surfaces } = useTheme();
 
   return (
@@ -47,7 +48,9 @@ export default function Units() {
       <UnitSelector
         value={preferences.unit}
         onChange={(unit) => {
-          void setUnit(unit);
+          void setUnit(unit).then((saved) => {
+            if (!saved) showToast({ message: lastFailure() ?? "We couldn't save that." });
+          });
         }}
         groupLabel="Water display unit"
       />

@@ -207,7 +207,7 @@ describe('Start a New Journey', () => {
     await press(tree, 'Continue');
     jest.spyOn(AsyncStorage, 'setItem').mockRejectedValueOnce(new Error('disk full'));
     await press(tree, 'Begin Journey');
-    expect(text(tree)).toContain("We couldn't save your Journey. Nothing was recorded");
+    expect(text(tree)).toContain("We couldn't save your Journey. Nothing was changed.");
     expect(await storedJourneys()).toEqual([]);
     expect(await storedWeights()).toEqual([]);
     expect(mockDismissTo).not.toHaveBeenCalled();

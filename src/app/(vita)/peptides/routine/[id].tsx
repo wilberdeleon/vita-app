@@ -3,11 +3,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import {
+  LoadNotice,
   MissingRecord,
   PressableScale,
   Screen,
   ScreenHeader,
   useToast,
+  useUndo,
 } from '../../../../components/ui';
 import { Disclosure } from '../../../../features/peptides/components/Disclosure';
 import { RecentActivity } from '../../../../features/peptides/components/RecentActivity';
@@ -35,8 +37,6 @@ import {
 } from '../../../../lib/peptides';
 import { palette, spacing, typography } from '../../../../theme/tokens';
 import { useTheme } from '../../../../theme/ThemeProvider';
-
-const NOT_CHANGED = "We couldn't save that. Nothing was changed.";
 
 /**
  * One routine — what happened today, what it looks like, and what comes next.
@@ -85,6 +85,9 @@ export default function RoutineDetail() {
     clearRoutineDay,
     restoreRoutineDay,
     routineStatusFor,
+    unknownAnswers,
+    logsIncomplete,
+    lastFailure,
     setRoutineState,
     removeRoutine,
     status: loadStatus,
@@ -92,6 +95,8 @@ export default function RoutineDetail() {
     reload,
   } = usePeptideContext();
   const { showToast } = useToast();
+  const undo = useUndo();
+  const why = () => lastFailure() ?? "We couldn't save that.";
   const { surfaces } = useTheme();
 
   /** The day being recorded, when the Taken sheet is open. */
@@ -111,10 +116,10 @@ export default function RoutineDetail() {
       resolved
         ? weekDays.map((logDate) => ({
             logDate,
-            mark: markForDay(resolved.setup, routineStatuses, logDate),
+            mark: markForDay(resolved.setup, routineStatuses, logDate, unknownAnswers),
           }))
         : [],
-    [resolved, routineStatuses, weekDays],
+    [resolved, routineStatuses, unknownAnswers, weekDays],
   );
 
   const logs = resolved ? logsForSetup(resolved.setup.id) : [];
@@ -153,7 +158,7 @@ export default function RoutineDetail() {
 
   const { setup, name, scheduleLabel } = resolved;
   const status = routineStatusFor(setup.id, today);
-  const mark = markForDay(setup, routineStatuses, today);
+  const mark = markForDay(setup, routineStatuses, today, unknownAnswers);
   const linked = status?.linkedLogId
     ? logs.find((entry) => entry.id === status.linkedLogId)
     : undefined;
@@ -175,13 +180,13 @@ export default function RoutineDetail() {
   const change = async () => {
     const removed = await clearRoutineDay(setup.id, today);
     if (!removed) {
-      showToast({ message: NOT_CHANGED });
+      showToast({ message: why() });
       return;
     }
     showToast({
       message: "Today's status cleared",
       actionLabel: 'Undo',
-      onAction: () => void restoreRoutineDay(removed.status, removed.log),
+      onAction: undo(() => restoreRoutineDay(removed.status, removed.log), lastFailure),
     });
   };
 
@@ -203,7 +208,7 @@ export default function RoutineDetail() {
           style: 'destructive',
           onPress: async () => {
             if (!(await removeRoutine(setup.id))) {
-              showToast({ message: NOT_CHANGED });
+              showToast({ message: why() });
               return;
             }
             showToast({ message: `${name} removed from your routine` });
@@ -234,6 +239,10 @@ export default function RoutineDetail() {
         </Text>
       </View>
 
+      {logsIncomplete || mark === 'unknown' || strip.some((day) => day.mark === 'unknown') ? (
+        <LoadNotice message="Some of your peptide history couldn't be loaded." onRetry={() => void reload()} />
+      ) : null}
+
       {setup.routineState === 'active' && mark !== 'not-scheduled' ? (
         <RoutineToday
           name={name}
@@ -244,7 +253,7 @@ export default function RoutineDetail() {
           onSkipped={async () => {
             if (!(await markSkipped(setup.id, today))) {
               vitaHaptic('warn');
-              showToast({ message: NOT_CHANGED });
+              showToast({ message: why() });
               return;
             }
             vitaHaptic('confirm');
@@ -309,6 +318,7 @@ export default function RoutineDetail() {
 
       <RecentActivity
         entries={logs}
+        incomplete={logsIncomplete}
         onOpenEntry={(entryId) => router.push(`/peptides/log/${encodeURIComponent(entryId)}`)}
         onViewAll={() => router.push(`/peptides/setup/${encodeURIComponent(setup.id)}/history`)}
         onAdd={() => router.push(`/peptides/setup/${encodeURIComponent(setup.id)}/log`)}
@@ -364,7 +374,7 @@ export default function RoutineDetail() {
           onPress={async () => {
             const next = paused ? 'active' : 'inactive';
             const saved = await setRoutineState(setup.id, next);
-            showToast({ message: !saved ? NOT_CHANGED : next === 'inactive' ? 'Routine paused' : 'Routine resumed' });
+            showToast({ message: !saved ? why() : next === 'inactive' ? 'Routine paused' : 'Routine resumed' });
           }}
         />
         {/* Destructive, and coloured as such — but at the bottom of a
@@ -394,19 +404,19 @@ export default function RoutineDetail() {
             const saved = await markSkipped(setup.id, openDay.logDate);
             setOpenDay(null);
             vitaHaptic(saved ? 'confirm' : 'warn');
-            showToast({ message: saved ? 'Marked skipped' : NOT_CHANGED });
+            showToast({ message: saved ? 'Marked skipped' : why() });
           }}
           onClear={async () => {
             const removed = await clearRoutineDay(setup.id, openDay.logDate);
             setOpenDay(null);
             if (!removed) {
-              showToast({ message: NOT_CHANGED });
+              showToast({ message: why() });
               return;
             }
             showToast({
               message: 'Status cleared',
               actionLabel: 'Undo',
-              onAction: () => void restoreRoutineDay(removed.status, removed.log),
+              onAction: undo(() => restoreRoutineDay(removed.status, removed.log), lastFailure),
             });
           }}
           onOpenLog={(entryId) => {
@@ -432,7 +442,7 @@ export default function RoutineDetail() {
             // Only on a write that landed.
             vitaHaptic(entry ? 'confirm' : 'warn');
             if (entry) showToast({ message: 'Recorded' });
-            return entry !== null;
+            return entry ? null : why();
           }}
         />
       ) : null}

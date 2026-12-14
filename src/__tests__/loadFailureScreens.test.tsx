@@ -41,7 +41,7 @@ import { createPeptideSetup } from '../lib/peptides';
 import { breakStorage, launch, put, quit, raw, repairStorage, settle } from './safetyHarness';
 
 const TODAY = todayLogDate();
-const NOTHING_LOST = "VITA hasn't changed or deleted anything you saved.";
+const NOTHING_LOST = "This hasn't changed or deleted anything you saved.";
 const oats: VitaFood = {
   vitaId: 'vita-custom:oats',
   source: 'vita-custom',
@@ -133,7 +133,7 @@ it('does not say a food was logged when it was not, and stays on the screen', as
 
   await press(tree, 'Add to Lunch');
 
-  expect(words(tree)).toContain("We couldn't log that. Nothing was recorded.");
+  expect(words(tree)).toContain("We couldn't save that. Nothing was changed.");
   expect(words(tree)).not.toContain('Logged ·');
   expect(router.dismissAll).not.toHaveBeenCalled();
   expect(await raw(`vita:v1:foodlog:${TODAY}`)).toBeNull();
@@ -152,7 +152,7 @@ it('does not say a peptide was logged when it was not, and keeps what was typed'
 
   await press(tree, 'Save log');
 
-  expect(words(tree)).toContain("We couldn't save that. Nothing was recorded.");
+  expect(words(tree)).toContain("We couldn't save that. Nothing was changed.");
   expect(words(tree)).not.toContain('Logged ·');
   expect(amount().props.value).toBe('2');
   expect(router.back).not.toHaveBeenCalled();
@@ -167,6 +167,6 @@ it('says inside the open sheet that a drink was not saved', async () => {
   );
   await act(async () => eight.props.onPress());
   await settle();
-  expect(words(tree)).toContain("We couldn't save that. Nothing was recorded — try again.");
+  expect(words(tree)).toContain("We couldn't save that. Nothing was changed.");
   expect(mockHaptic).not.toHaveBeenCalledWith('confirm');
 });

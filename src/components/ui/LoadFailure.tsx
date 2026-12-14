@@ -4,11 +4,16 @@ import { spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Button } from './Button';
 import { EmptyState } from './EmptyState';
+import { PressableScale } from './PressableScale';
+
+const NOT_CHANGED_BY_THIS = "This hasn't changed or deleted anything you saved.";
 
 type LoadFailureProps = {
   /** What could not be read, e.g. `Your food log couldn't be loaded`. */
   title: string;
   onRetry: () => void;
+  /** In place of the default, where something may have changed or there is more to say. */
+  body?: string;
 };
 
 /**
@@ -16,8 +21,11 @@ type LoadFailureProps = {
  *
  * Deliberately not an empty state: the user's records may well be there, and
  * a screen offering to start fresh would be telling them otherwise.
+ *
+ * The default body is about this read and nothing else. It is true because a
+ * failed read writes nothing; do not use it to describe a change that failed.
  */
-export function LoadFailure({ title, onRetry }: LoadFailureProps) {
+export function LoadFailure({ title, onRetry, body = NOT_CHANGED_BY_THIS }: LoadFailureProps) {
   const { surfaces } = useTheme();
   return (
     <View style={styles.root}>
@@ -25,10 +33,25 @@ export function LoadFailure({ title, onRetry }: LoadFailureProps) {
         <Ionicons name="alert-circle-outline" size={26} color={surfaces.textSecondary} />
         <Text style={[styles.title, { color: surfaces.text }]}>{title}</Text>
         <Text style={[styles.body, { color: surfaces.textSecondary }]}>
-          VITA hasn't changed or deleted anything you saved.
+          {body}
         </Text>
       </View>
       <Button label="Try again" variant="outline" onPress={onRetry} />
+    </View>
+  );
+}
+
+/** Part of what is on screen could not be read. Sits beside the rest, which still works. */
+export function LoadNotice({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const { surfaces } = useTheme();
+  return (
+    <View style={styles.notice}>
+      <Text style={[styles.body, styles.noticeText, { color: surfaces.textSecondary }]} accessibilityRole="alert">
+        {message}
+      </Text>
+      <PressableScale onPress={onRetry} hitSlop={10} accessibilityRole="button" accessibilityLabel="Try again">
+        <Text style={[styles.noticeAction, { color: surfaces.text }]}>Try again</Text>
+      </PressableScale>
     </View>
   );
 }
@@ -59,6 +82,19 @@ const styles = StyleSheet.create({
   text: {
     alignItems: 'center',
     gap: spacing.s,
+  },
+  notice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.m,
+  },
+  noticeText: {
+    flex: 1,
+    textAlign: 'left',
+  },
+  noticeAction: {
+    ...typography.captionMedium,
+    fontWeight: '600',
   },
   title: {
     ...typography.bodyMedium,

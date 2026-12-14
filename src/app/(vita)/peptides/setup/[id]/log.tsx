@@ -34,7 +34,7 @@ export default function LogPeptide() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const setupId = decodeURIComponent(id ?? '');
 
-  const { addLog, logsForSetup, status, loadFailed, reload } = usePeptideContext();
+  const { addLog, logsForSetup, status, loadFailed, lastFailure, reload } = usePeptideContext();
   const resolved = useResolvedSetup(setupId);
   const { showToast } = useToast();
   const { surfaces } = useTheme();
@@ -68,7 +68,7 @@ export default function LogPeptide() {
     setSaving(true);
     if (!(await addLog(setup.id, draft))) {
       setSaving(false);
-      showToast({ message: "We couldn't save that. Nothing was recorded." });
+      showToast({ message: lastFailure() ?? "We couldn't save that." });
       return;
     }
     showToast({ message: `Logged · ${name}` });

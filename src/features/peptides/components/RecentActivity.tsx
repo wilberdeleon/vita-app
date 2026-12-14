@@ -8,6 +8,8 @@ import { useTheme } from '../../../theme/ThemeProvider';
 
 type Props = {
   entries: readonly PeptideLogEntry[];
+  /** Some history could not be read, so an empty list is not *none*. */
+  incomplete?: boolean;
   onOpenEntry: (id: string) => void;
   onViewAll: () => void;
   onAdd: () => void;
@@ -47,7 +49,7 @@ function whenLabel(entry: PeptideLogEntry): string {
  *
  * Each row still opens its own entry, exactly as before.
  */
-export function RecentActivity({ entries, onOpenEntry, onViewAll, onAdd }: Props) {
+export function RecentActivity({ entries, incomplete = false, onOpenEntry, onViewAll, onAdd }: Props) {
   const { surfaces } = useTheme();
   const recent = entries.slice(0, RECENT_LIMIT);
 
@@ -68,7 +70,9 @@ export function RecentActivity({ entries, onOpenEntry, onViewAll, onAdd }: Props
 
       {recent.length === 0 ? (
         // Compact and factual — an empty history is not an event.
-        <Text style={[styles.empty, { color: surfaces.textTertiary }]}>No activity yet</Text>
+        <Text style={[styles.empty, { color: surfaces.textTertiary }]}>
+          {incomplete ? "Couldn't be loaded" : 'No activity yet'}
+        </Text>
       ) : (
         <View>
           {recent.map((entry, index) => {

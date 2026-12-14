@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import {
+  LoadNotice,
   NumericField,
   PressableScale,
   Screen,
@@ -11,7 +12,15 @@ import {
 } from '../../../components/ui';
 import { useFuelSetup } from '../../../features/fuel/useFuelSetup';
 import { useNutrition } from '../../../lib/nutrition';
-import { createWaterGoal, unitName, useWater } from '../../../lib/water';
+import {
+  createWaterGoal,
+  formatAmount,
+  fromMl,
+  toMl,
+  unitName,
+  useWater,
+  type VolumeUnit,
+} from '../../../lib/water';
 import { palette, spacing, typography } from '../../../theme/tokens';
 import { useTheme } from '../../../theme/ThemeProvider';
 
@@ -53,18 +62,26 @@ function parseGoal(raw: string): number | null {
  * tracked totals, and VITA has no validated basis for a limit on either.
  */
 export default function FuelSetup() {
-  const { status, targets, updateTargets, failed } = useNutrition();
-  const { status: waterStatus, goal: waterGoal, preferences, setGoal, goalLoadFailed } = useWater();
+  const { status, targets, updateTargets, failed, lastFailure: whyNutrition, reload } = useNutrition();
+  const {
+    status: waterStatus,
+    goal: waterGoal,
+    preferences,
+    setGoal,
+    goalLoadFailed,
+    lastFailure: whyWater,
+    reload: reloadWater,
+  } = useWater();
   const { dismiss } = useFuelSetup();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
 
-  const unit = preferences.unit;
-
   const [calories, setCalories] = useState('');
   const [protein, setProtein] = useState('');
-  const [water, setWater] = useState('');
   const [saving, setSaving] = useState(false);
+
+  /** Until everything stored is known a blank field means nothing, so nothing here may be saved. */
+  const ready = status === 'ready' && waterStatus === 'ready';
 
   /*
    * Seeded once both providers have hydrated. Reading during the first
@@ -74,41 +91,64 @@ export default function FuelSetup() {
    */
   const seeded = useRef(false);
   useEffect(() => {
-    if (seeded.current || status === 'loading' || waterStatus === 'loading') return;
+    if (seeded.current || !ready) return;
     seeded.current = true;
     setCalories(targets?.calories !== undefined ? String(targets.calories) : '');
     setProtein(targets?.protein !== undefined ? String(targets.protein) : '');
-    setWater(waterGoal ? String(waterGoal.amount) : '');
-  }, [status, waterStatus, targets, waterGoal]);
+  }, [ready, targets]);
+
+  /*
+   * The stored water goal, written out in the unit on the label. What is shown
+   * may be rounded, so an untouched field is never read back: 82 fl oz stays
+   * 82 fl oz, however it was displayed. Until it is edited the field follows
+   * the display unit; after that the typed number keeps the unit it was typed
+   * under.
+   */
+  const shownWater = waterGoal
+    ? waterGoal.unit === preferences.unit
+      ? String(waterGoal.amount)
+      : formatAmount(fromMl(toMl(waterGoal.amount, waterGoal.unit), preferences.unit), preferences.unit)
+    : '';
+  const [editedWater, setEditedWater] = useState<{ text: string; unit: VolumeUnit } | null>(null);
+  const water = editedWater?.text ?? shownWater;
+  const unit = editedWater?.unit ?? preferences.unit;
+  const setWater = (text: string) =>
+    setEditedWater((edited) => ({ text, unit: edited?.unit ?? preferences.unit }));
 
   const invalid = [calories, protein, water].some(
     (field) => field.trim() !== '' && parseGoal(field) === null,
   );
 
   const save = async () => {
-    if (saving || invalid) return;
+    if (!ready || saving || invalid) return;
     setSaving(true);
 
-    const nutrition: Record<string, number> = {};
+    const failures: (string | null)[] = [];
+
+    // Each goal is written only if it was changed here, so saving one can
+    // never rewrite, or clear, another.
     const kcal = parseGoal(calories);
     const grams = parseGoal(protein);
-    if (kcal !== null) nutrition.calories = kcal;
-    if (grams !== null) nutrition.protein = grams;
-    let saved = await updateTargets(Object.keys(nutrition).length > 0 ? nutrition : null);
-
-    // Water's own writer, in the user's own display unit — Water stores
-    // canonical millilitres and this never bypasses that.
-    const volume = parseGoal(water);
-    if (volume !== null) saved = (await setGoal(createWaterGoal(volume, unit))) && saved;
-
-    if (!saved) {
-      setSaving(false);
-      showToast({ message: "We couldn't save all of your goals. Try again." });
-      return;
+    const changed = kcal !== (targets?.calories ?? null) || grams !== (targets?.protein ?? null);
+    if (!failed.targets && changed) {
+      const nutrition = { ...(kcal !== null ? { calories: kcal } : {}), ...(grams !== null ? { protein: grams } : {}) };
+      const saved = await updateTargets(Object.keys(nutrition).length > 0 ? nutrition : null);
+      if (!saved) failures.push(`Nutrition: ${whyNutrition()}`);
     }
 
-    showToast({ message: 'Fuel is set up' });
+    // Water's own writer, so there is exactly one water goal in the product.
+    const volume = editedWater && editedWater.text !== shownWater ? parseGoal(editedWater.text) : null;
+    if (!goalLoadFailed && volume !== null) {
+      if (await setGoal(createWaterGoal(volume, unit))) setEditedWater(null);
+      else failures.push(`Water: ${whyWater()}`);
+    }
+
     setSaving(false);
+    if (failures.length > 0) {
+      showToast({ message: failures.join(' ') });
+      return;
+    }
+    showToast({ message: 'Fuel is set up' });
     router.back();
   };
 
@@ -121,44 +161,50 @@ export default function FuelSetup() {
         blank and Fuel simply shows the total.
       </Text>
 
-      {failed.targets || goalLoadFailed ? (
-        <Text style={[styles.error, { color: surfaces.textSecondary }]}>
-          We couldn't load your saved goals, so these fields are blank. Saving replaces them.
-        </Text>
-      ) : null}
-
       <SectionHeader title="Nutrition" />
 
-      <NumericField
-        label="Daily calorie goal (cal)"
-        placeholder="Optional"
-        value={calories}
-        onChangeText={setCalories}
-        accessibilityLabel="Daily calorie goal in Calories, optional"
-      />
-      <NumericField
-        label="Daily protein goal (g)"
-        placeholder="Optional"
-        value={protein}
-        onChangeText={setProtein}
-        accessibilityLabel="Daily protein goal in grams, optional"
-      />
-      <Text style={[styles.note, { color: surfaces.textTertiary }]}>
-        Carbs and fat are always shown as totals.
-      </Text>
+      {failed.targets ? (
+        <LoadNotice message="Your nutrition goals couldn't be loaded, so they can't be changed yet." onRetry={() => void reload()} />
+      ) : (
+        <>
+          <NumericField
+            label="Daily calorie goal (cal)"
+            placeholder="Optional"
+            value={calories}
+            onChangeText={setCalories}
+            accessibilityLabel="Daily calorie goal in Calories, optional"
+          />
+          <NumericField
+            label="Daily protein goal (g)"
+            placeholder="Optional"
+            value={protein}
+            onChangeText={setProtein}
+            accessibilityLabel="Daily protein goal in grams, optional"
+          />
+          <Text style={[styles.note, { color: surfaces.textTertiary }]}>
+            Carbs and fat are always shown as totals.
+          </Text>
+        </>
+      )}
 
       <SectionHeader title="Water" />
 
-      <NumericField
-        label={`Daily water goal (${unitName(unit)})`}
-        placeholder="Optional"
-        value={water}
-        onChangeText={setWater}
-        accessibilityLabel={`Daily water goal in ${unitName(unit)}, optional`}
-      />
-      <Text style={[styles.note, { color: surfaces.textTertiary }]}>
-        This is the same goal the Water screen uses. Change it in either place.
-      </Text>
+      {goalLoadFailed ? (
+        <LoadNotice message="Your water goal couldn't be loaded, so it can't be changed yet." onRetry={() => void reloadWater()} />
+      ) : (
+        <>
+          <NumericField
+            label={`Daily water goal (${unitName(unit)})`}
+            placeholder="Optional"
+            value={water}
+            onChangeText={setWater}
+            accessibilityLabel={`Daily water goal in ${unitName(unit)}, optional`}
+          />
+          <Text style={[styles.note, { color: surfaces.textTertiary }]}>
+            This is the same goal the Water screen uses. Change it in either place.
+          </Text>
+        </>
+      )}
 
       {invalid ? (
         <Text style={[styles.error, { color: palette.fat }]}>Enter a number greater than zero.</Text>
@@ -170,9 +216,9 @@ export default function FuelSetup() {
 
       <PressableScale
         onPress={() => void save()}
-        disabled={saving || invalid}
+        disabled={!ready || saving || invalid}
         haptic="selection"
-        style={[styles.save, { backgroundColor: surfaces.text }, (saving || invalid) && styles.disabled]}
+        style={[styles.save, { backgroundColor: surfaces.text }, (!ready || saving || invalid) && styles.disabled]}
         accessibilityLabel="Save goals"
       >
         <Text style={[styles.saveLabel, { color: surfaces.background }]}>Save</Text>

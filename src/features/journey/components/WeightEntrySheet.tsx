@@ -24,8 +24,9 @@ type Props = {
   /** Journey's display unit. The sheet opens in it and never writes it. */
   preferredUnit: WeightUnit;
   onClose: () => void;
-  onLog: (weight: number, unit: WeightUnit, loggedAt: Date) => Promise<boolean>;
-  onUpdate: (id: string, changes: WeightEntryChanges) => Promise<boolean>;
+  /** Both resolve `null` once stored, or why they were not. */
+  onLog: (weight: number, unit: WeightUnit, loggedAt: Date) => Promise<string | null>;
+  onUpdate: (id: string, changes: WeightEntryChanges) => Promise<string | null>;
   /** Asks for confirmation itself; resolves once the entry is gone. */
   onDelete: (entry: WeightEntry) => void;
   /** The Journey's start day: a weigh-in in it may not be dated earlier (6.7 correction). */
@@ -82,7 +83,7 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
   const [logDate, setLogDate] = useState<string>('');
   const [time, setTime] = useState('');
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible) return;
@@ -95,7 +96,7 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
     setLogDate(toLogDate(new Date(at)));
     setTime(toTimeInput(at));
     setSaving(false);
-    setFailed(false);
+    setFailed(null);
   }, [visible, entry, preferredUnit]);
 
   const typed = parseWeight(text);
@@ -132,11 +133,11 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
   const save = async () => {
     if (!canSave || weight === null) return;
     setSaving(true);
-    setFailed(false);
+    setFailed(null);
     Keyboard.dismiss();
-    let saved: boolean;
+    let failure: string | null;
     if (!entry) {
-      saved = await onLog(weight, unit, chosenIso ? new Date(chosenIso) : new Date());
+      failure = await onLog(weight, unit, chosenIso ? new Date(chosenIso) : new Date());
     } else {
       const changes: WeightEntryChanges = {};
       const weightChanged = untouchedKg === null || unit !== entry.enteredUnit;
@@ -148,14 +149,14 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
           changes.loggedAt = new Date(chosenIso);
         }
       }
-      saved = changes.weight || changes.loggedAt ? await onUpdate(entry.id, changes) : true;
+      failure = changes.weight || changes.loggedAt ? await onUpdate(entry.id, changes) : null;
     }
-    if (saved) {
+    if (failure === null) {
       onClose();
       return;
     }
     setSaving(false);
-    setFailed(true);
+    setFailed(failure);
   };
 
   const confirmDelete = () => {
@@ -262,7 +263,7 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
 
         {failed ? (
           <Text style={[styles.error, { color: surfaces.textSecondary }]} accessibilityRole="alert">
-            We couldn't save that. Nothing was changed — try again.
+            {failed}
           </Text>
         ) : null}
 
