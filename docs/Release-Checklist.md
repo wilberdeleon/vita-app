@@ -1,0 +1,75 @@
+# Release Checklist
+
+VITA is an **advanced prototype**. It is not ready for TestFlight or the App Store.
+
+"Confirmed" means found in this repository or in Apple's published rules. "To verify" means it needs a device, an account or advice.
+
+## Before anyone else uses it
+
+**Confirmed**
+
+- [x] A failed read cannot overwrite records (Phase 1)
+- [ ] Export and restore
+- [ ] Delete everything; delete photos and Journeys, finished ones included
+- [ ] The placeholder name in `src/features/auth/AuthProvider.tsx`. Everyone is greeted as the founder
+- [ ] `ios.bundleIdentifier`, an EAS project and an owner. None is set
+- [ ] A signed production build. None has been made
+- [ ] Camera text that covers progress photos; microphone permission off
+- [ ] The founder's email out of the app; a support address instead
+- [ ] The USDA key behind a proxy, or USDA removed
+
+**To verify**
+
+- [ ] Upgrading over existing data keeps it
+- [ ] What survives an iOS backup and restore
+
+## Before release
+
+**Confirmed**
+
+- [ ] Atlas tab, "Coming soon" text and the reminder that is never sent: finish or remove ([2.1](https://developer.apple.com/app-store/review/guidelines/#2.1))
+- [ ] Privacy policy, in the store and in the app ([5.1.1](https://developer.apple.com/app-store/review/guidelines/#5.1.1))
+- [ ] Support address ([1.5](https://developer.apple.com/app-store/review/guidelines/#1.5))
+- [ ] **Dose calculator.** Apple accepts these only from manufacturers, hospitals, universities, insurers, pharmacies and other approved bodies, or with regulator approval ([1.4.2](https://developer.apple.com/app-store/review/guidelines/#1.4.2))
+- [ ] **Research catalogue.** 96 entries with no medical or legal review, some already out of date on FDA status ([1.4.1](https://developer.apple.com/app-store/review/guidelines/#1.4.1))
+- [ ] Unit labels on dose screens: "MG" and "ML" are shown in capitals
+- [ ] Readable contrast. Secondary labels are 2.4:1 on light backgrounds; 4.5:1 is the usual minimum
+- [ ] Large text: titles cut off and "Journey" breaks in two in the dock
+- [ ] Open Food Facts credit wherever its data appears, not only after a scan
+- [ ] Preview screens and their made-up data out of the release bundle
+- [ ] Food cache limited; it grows with every search
+- [ ] App icon without transparency
+- [ ] `supportsTablet` off, unless iPad is designed and tested
+- [ ] Copyright and licence. `LICENSE` is Expo's MIT template, and the repository is public
+
+**To verify**
+
+- [ ] Whether Peptides is acceptable to App Review in its final form. Describe it openly in the review notes; never hide it
+- [ ] [Medical device declaration](https://developer.apple.com/help/app-store-connect/manage-app-information/declare-regulated-medical-device-status)
+- [ ] Whether health records may be in an iCloud device backup ([5.1.3](https://developer.apple.com/app-store/review/guidelines/#5.1.3))
+- [ ] The name "VITA" is available
+- [ ] Encryption declaration, age rating, App Privacy answers
+- [ ] VoiceOver, Reduced Motion, smallest and largest iPhone, offline
+- [ ] Startup time, memory with many photos, download size
+
+## Accounts and tools
+
+An Apple Developer membership, an Expo account, and a decision on who owns both. EAS profiles exist in `eas.json`; signing and store credentials do not.
+
+## Dependencies
+
+Last checked 13 December 2026.
+
+- **Expo Doctor: 19 of 20.** 15 packages are behind what Expo now recommends for SDK 58 (`expo` 58.0.20 → 58.1.3). Update them together.
+- **`npm audit`: 35 advisories** (2 critical, 7 high, 26 moderate). The critical and high ones are in build and test tools (Expo CLI, Metro, Jest), not code that runs in the app; the moderate ones were not reviewed one by one. Never run `npm audit fix --force`.
+- `@react-native/jest-preset` is 0.86.3; jest-expo asks for 0.88. Tests only. Update it with Expo, then see whether the workarounds in `jest/` can go.
+
+## Every beta and release
+
+- [ ] Tests and types
+- [ ] Update over the previous build, with data
+- [ ] Export, delete the app, reinstall, restore
+- [ ] Airplane mode
+- [ ] Log food, water, weight, a photo and an administration; restart; all there
+- [ ] Start, extend and finish a Journey
+- [ ] Largest text, VoiceOver, light and dark

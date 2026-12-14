@@ -1,0 +1,69 @@
+# Launch Roadmap
+
+The only plan. It replaces the Sprint 0–9 roadmap. Each phase needs its own authorization, and nothing outside a phase is started early.
+
+| Phase | Outcome | Status |
+|---|---|---|
+| 1. Foundation reset | Records cannot be silently lost; one clean, recoverable baseline | Done, awaiting Codex review and founder approval |
+| 2. Data ownership | People can export, restore and delete everything | Not authorized |
+| 3. Product identity | One clear, finished-looking app | Not authorized |
+| 4. Signature experience | Journey delivers its payoff | Not authorized |
+| 5. Production hardening | A trustworthy release build | Not authorized |
+| 6. Beta | Other people use it without losing anything | Not authorized |
+| 7. Release | VITA 1.0 is public | Not authorized |
+
+## 1. Foundation reset
+
+Baseline tag and release branch · storage safety · verified dead code removed · this documentation.
+
+## 2. Data ownership and reliability
+
+Comes first because, today, a lost phone is a lost history.
+
+- **Export** to one file the person keeps: every collection, photos included, with a format version.
+- **Restore** from that file. Check all of it before writing any of it; never merge silently.
+- **Recover unreadable data.** Phase 1 keeps it safe but leaves that collection locked. Offer to export the raw copy and start fresh, with consent.
+- **Delete:** a photo, a Journey, a completed Journey's records, everything. Include records VITA holds but cannot show.
+- **Interrupted changes** across two records: on launch, find and settle a weigh-in without its Journey, an administration without its answer, and photo files without records, or the reverse.
+- **Old weigh-ins** from before Journeys exist but appear nowhere. Show them.
+- **Device backup:** decide and test. Records are excluded from iOS backup today while photo files are not.
+
+Done when export, wipe and restore returns everything, and the interrupted cases are tested.
+
+## 3. Final product identity
+
+Approve direction on real screens first. Then Today, navigation with a proper home for Peptides, onboarding, the real user's name, simpler Fuel and customization, readable contrast, large text.
+
+Done when someone new understands the app and starts a Journey within a minute, unaided.
+
+## 4. Signature experience
+
+Real weight trend · Then vs Now · the finished-Journey summary · viewing past days of food and water. The trend and comparison exist only as development previews; neither is finished.
+
+Done when a Journey can be started, recorded, compared, finished, revisited and deleted.
+
+## 5. Production hardening
+
+App identity and builds · permissions · Expo and dependency updates · food provider key, contact and credit · previews out of the release bundle · photo size, food cache, profiling · VoiceOver and small iPhones · privacy policy and support page.
+
+Done when every "before release" item in the [Release Checklist](Release-Checklist.md) is closed.
+
+## 6. Beta
+
+Signed TestFlight builds, 10–20 people, updates over existing data.
+
+Done after two weeks with no lost records and no repeatable crash.
+
+## 7. Release
+
+Store page, review, launch.
+
+## Old plans
+
+| Item | Now |
+|---|---|
+| 6.7 Timeline | Built. Approved by the founder on a physical iPhone, as stated in the Phase 1 authorization |
+| 6.8 Trends and Then vs Now | Phase 4. Never authorized or finished |
+| 6.9 Journey audit | Part of phases 5 and 6 |
+| Sprint 7 Advanced photos, Sprint 8 Atlas | After launch |
+| Sprint 9 Polish and launch | Phases 3 to 7 |

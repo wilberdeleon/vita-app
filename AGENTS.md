@@ -1,7 +1,30 @@
-# VITA — Agent Instructions
+# Working on VITA
 
-Follow the engineering rules in [CLAUDE.md](CLAUDE.md) and the governing documents in `docs/` (start with the Build Handbook).
+For Codex and any other agent. Claude's file is [CLAUDE.md](CLAUDE.md); the rules are the same.
 
-## Expo HAS CHANGED
+Read [Product](docs/Product.md), [Launch Roadmap](docs/Launch-Roadmap.md) and [Architecture](docs/Architecture.md) first. Nothing in `docs/Vita HQ` or at the tag `vita-pre-v1-reset` is a current instruction.
 
-This project uses Expo SDK 57 (pinned to the current App Store Expo Go client). Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before writing any code.
+## Roles
+
+- **Founders** decide product, design, scope and device approval.
+- **ChatGPT** coordinates the roadmap and authorizes each phase.
+- **Claude** implements.
+- **Codex** reviews independently and does not change the code unasked.
+
+## Rules
+
+1. Work only on the authorized phase. Product, navigation and visual changes need founder approval.
+2. Never lose, overwrite or invent a user's records. Read "Stored data" in Architecture before touching `src/lib`.
+3. No new feature, dependency or rewrite without a 1.0 reason.
+4. Features never import each other. Shared code goes in `src/lib`, `src/components` or `src/theme`; routes in `src/app` stay thin.
+5. No dose recommendations, treatment advice or medical claims.
+6. Report only checks you ran. A simulator is not an iPhone, Expo Go is not a build, and founder approval is never assumed.
+7. Never test destructively on a founder's phone. There is no backup yet.
+8. Branch from `release/vita-1.0`. Never force-push, rewrite history or commit to `main`.
+9. Update the one document a change affects. Do not add new ones.
+
+## Before committing
+
+Tests, `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`, and a read of the staged diff for secrets and personal data. `docs/Vita HQ/.obsidian/graph.json` changes by itself; leave it out.
+
+The app uses **Expo SDK 58**, because the App Store version of Expo Go opens only that. Check https://docs.expo.dev/versions/v58.0.0/ rather than memory.
