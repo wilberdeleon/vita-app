@@ -132,18 +132,18 @@ describe('entries — date isolation', () => {
 });
 
 describe('entries — read-time validation', () => {
-  it('treats unparseable JSON as an empty day rather than crashing', async () => {
+  it('refuses to read unparseable JSON as an empty day', async () => {
     await AsyncStorage.setItem(dayKey(WATER_DOMAIN, TODAY), '{ not json at all');
-    expect(await repo.getEntries(TODAY)).toEqual([]);
+    await expect(repo.getEntries(TODAY)).rejects.toThrow('Stored data could not be read');
   });
 
-  it('treats a non-array payload as an empty day', async () => {
+  it('refuses to read a non-array payload as an empty day', async () => {
     await putRaw(TODAY, { amountMl: 500 });
-    expect(await repo.getEntries(TODAY)).toEqual([]);
+    await expect(repo.getEntries(TODAY)).rejects.toThrow('Stored data could not be read');
     await putRaw(TODAY, 'a string');
-    expect(await repo.getEntries(TODAY)).toEqual([]);
+    await expect(repo.getEntries(TODAY)).rejects.toThrow('Stored data could not be read');
     await putRaw(TODAY, 42);
-    expect(await repo.getEntries(TODAY)).toEqual([]);
+    await expect(repo.getEntries(TODAY)).rejects.toThrow('Stored data could not be read');
   });
 
   it('drops malformed records and keeps the healthy ones', async () => {
@@ -246,9 +246,9 @@ describe('goal', () => {
     }
   });
 
-  it('falls back to null on unparseable JSON', async () => {
+  it('does not report an unreadable goal as no goal', async () => {
     await AsyncStorage.setItem(WaterKeys.goal, '{{{');
-    expect(await repo.getGoal()).toBeNull();
+    await expect(repo.getGoal()).rejects.toThrow('Stored data could not be read');
   });
 });
 

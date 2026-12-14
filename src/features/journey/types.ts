@@ -15,6 +15,8 @@ export type JourneyViewData = {
   weights: readonly WeightEntry[];
   /** This Journey's photos, newest first. Release: real only; preview: placeholders only. */
   photos: readonly JourneyPhotoView[];
+  /** The photos could not be read, so `photos` is unknown rather than empty. */
+  photosUnavailable?: boolean;
   unit: WeightUnit;
 };
 

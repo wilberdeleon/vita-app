@@ -91,6 +91,7 @@ export function AddWaterSheet({ visible, preferredUnit, onClose, onLog }: Props)
   const [custom, setCustom] = useState('');
   const [showCustom, setShowCustom] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   /**
    * Every open starts from the saved preference and a clean slate.
@@ -105,6 +106,7 @@ export function AddWaterSheet({ visible, preferredUnit, onClose, onLog }: Props)
       setCustom('');
       setShowCustom(false);
       setSaving(false);
+      setFailed(false);
     }
   }, [visible, preferredUnit]);
 
@@ -113,13 +115,18 @@ export function AddWaterSheet({ visible, preferredUnit, onClose, onLog }: Props)
   const log = async (amount: number) => {
     if (saving) return;
     setSaving(true);
+    setFailed(false);
     // The sheet is about to go; the keyboard must not outlive it.
     Keyboard.dismiss();
     const saved = await onLog(amount, unit);
     // A failed write leaves the sheet open with the amount intact, so the
     // user can try again rather than discovering later that nothing saved.
-    if (saved) onClose();
-    else setSaving(false);
+    if (saved) {
+      onClose();
+      return;
+    }
+    setSaving(false);
+    setFailed(true);
   };
 
   /**
@@ -237,6 +244,13 @@ export function AddWaterSheet({ visible, preferredUnit, onClose, onLog }: Props)
         * hydration sheet, and a Done key is keyboard chrome that has not
         * earned a feature colour.
         */}
+
+      {/* Said here because a toast would appear behind the open sheet. */}
+      {failed ? (
+        <Text style={[styles.note, { color: surfaces.textSecondary }]} accessibilityRole="alert">
+          We couldn't save that. Nothing was recorded — try again.
+        </Text>
+      ) : null}
     </VitaSheet>
   );
 }

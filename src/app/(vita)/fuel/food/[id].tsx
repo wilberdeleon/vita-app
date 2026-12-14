@@ -184,7 +184,11 @@ export default function FoodDetail() {
     traceBarcode('log.snapshotBrand', entry.brand ?? 'none');
     traceBarcode('log.snapshotGtin', food.barcode ?? 'none');
 
-    await addEntry(entry);
+    if (!(await addEntry(entry))) {
+      setSaving(false);
+      showToast({ message: "We couldn't log that. Nothing was recorded." });
+      return;
+    }
 
     showToast({
       message: `Logged · ${food.name} — ${formatCalories(entry.nutrition.calories)} cal`,

@@ -344,6 +344,7 @@ export default function Dashboard() {
             today={peptides.today}
             isEmpty={peptides.isEmpty}
             isLoading={peptides.isLoading}
+            loadFailed={peptides.loadFailed}
             size={size}
             onOpen={() => router.push('/peptides')}
             onLongPress={enterEditing}
@@ -362,7 +363,7 @@ export default function Dashboard() {
       case 'quickTools':
         return <QuickTools tools={tools} />;
       case 'schedule':
-        return <TodaySchedule items={scheduleItems} isLoading={peptides.isLoading} />;
+        return <TodaySchedule items={scheduleItems} isLoading={peptides.isLoading} loadFailed={peptides.loadFailed} />;
     }
   };
 

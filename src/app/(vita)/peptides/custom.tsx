@@ -30,6 +30,11 @@ export default function CustomPeptide() {
     if (trimmed.length === 0 || saving) return;
     setSaving(true);
     const definition = await createCustomDefinition(trimmed);
+    const notSaved = () => {
+      setSaving(false);
+      showToast({ message: "We couldn't save that. Try again." });
+    };
+    if (!definition) return notSaved();
     /**
      * A custom peptide joins the routine the same way a catalog one does.
      *
@@ -39,7 +44,7 @@ export default function CustomPeptide() {
      * from the definition they just created, so there is no second name to
      * supply.
      */
-    await addToRoutine(definition.id);
+    if (!(await addToRoutine(definition.id))) return notSaved();
     showToast({ message: `${definition.name} added to your routine.` });
     /*
      * Named destination, and the flow collapsed behind it — for the same

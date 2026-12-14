@@ -1,5 +1,5 @@
 import { Redirect, router } from 'expo-router';
-import { Screen, ScreenHeader } from '../../../components/ui';
+import { LoadFailure, Screen, ScreenHeader } from '../../../components/ui';
 import { todayLogDate } from '../../../lib/daily';
 import { useJourneys, useWeight } from '../../../lib/journey';
 import { JourneyStartFlow } from '../../../features/journey/components/JourneyStartFlow';
@@ -21,6 +21,16 @@ export default function StartJourney() {
   const weight = useWeight();
 
   if (journeys.status === 'ready' && journeys.active) return <Redirect href="/journey" />;
+
+  // One may already be active. Starting another over it is not an option.
+  if (journeys.loadFailed) {
+    return (
+      <Screen>
+        <ScreenHeader title="New Journey" close />
+        <LoadFailure title="Your Journeys couldn't be loaded" onRetry={() => void journeys.reload()} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen keyboardAware>

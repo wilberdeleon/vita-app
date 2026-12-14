@@ -1,7 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
-import { Button, EmptyState, Screen, ScreenHeader, useToast } from '../../../../components/ui';
+import {
+  Button,
+  MissingRecord,
+  Screen,
+  ScreenHeader,
+  useToast,
+} from '../../../../components/ui';
 import { AmountEditor, type AmountValue } from '../../../../features/water/components/AmountEditor';
 import { timeLabel } from '../../../../features/water/components/TodayEntries';
 import { formatEntered, useWater, waterAmountChanges } from '../../../../lib/water';
@@ -26,7 +32,7 @@ export default function EditWaterEntry() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const entryId = decodeURIComponent(id ?? '');
 
-  const { entries, updateEntry, removeEntry, restoreEntry } = useWater();
+  const { entries, updateEntry, removeEntry, restoreEntry, status, loadFailed, reload } = useWater();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
 
@@ -57,10 +63,12 @@ export default function EditWaterEntry() {
     return (
       <Screen>
         <ScreenHeader title="Edit Entry" back />
-        <EmptyState
-          icon="help-circle-outline"
+        <MissingRecord
+          isLoading={status === 'loading'}
+          loadFailed={loadFailed}
           title="This entry is no longer in your log"
           body="It may have been removed already."
+          onRetry={() => void reload()}
         />
       </Screen>
     );
@@ -74,14 +82,21 @@ export default function EditWaterEntry() {
 
     // Amount and unit are recomputed together, so the canonical millilitres
     // can never contradict the label shown beside them.
-    await updateEntry(entry.id, waterAmountChanges(value.amount, value.unit));
+    if (!(await updateEntry(entry.id, waterAmountChanges(value.amount, value.unit)))) {
+      setSaving(false);
+      showToast({ message: "We couldn't save that. Nothing was changed." });
+      return;
+    }
     showToast({ message: `Updated · ${formatEntered(value.amount, value.unit)}` });
     router.back();
   };
 
-  const handleRemove = () => {
+  const handleRemove = async () => {
     const index = entries.findIndex((candidate) => candidate.id === entry.id);
-    void removeEntry(entry.id);
+    if (!(await removeEntry(entry.id))) {
+      showToast({ message: "We couldn't remove that. Nothing was changed." });
+      return;
+    }
     showToast({
       message: `Removed · ${original}`,
       actionLabel: 'Undo',
@@ -114,7 +129,7 @@ export default function EditWaterEntry() {
         disabled={value.amount === null || saving}
         onPress={() => void handleSave()}
       />
-      <Button label="Remove entry" variant="soft" color={palette.fat} onPress={handleRemove} />
+      <Button label="Remove entry" variant="soft" color={palette.fat} onPress={() => void handleRemove()} />
     </Screen>
   );
 }

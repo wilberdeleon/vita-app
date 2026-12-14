@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
-import { EmptyState, Screen, ScreenHeader } from '../../../components/ui';
+import { EmptyState, LoadFailure, Screen, ScreenHeader } from '../../../components/ui';
 import { FoodListRow } from '../../../features/fuel/components/FoodListRow';
 import { MealContext } from '../../../features/fuel/components/MealContext';
 import { foodFromEntry, parseMealSlot, useNutrition, type VitaFood } from '../../../lib/nutrition';
@@ -25,7 +25,7 @@ import { palette, spacing } from '../../../theme/tokens';
 export default function FavoriteFoods() {
   const params = useLocalSearchParams<{ meal?: string }>();
   const meal = parseMealSlot(params.meal);
-  const { status, favorites, findFood, entries } = useNutrition();
+  const { status, favorites, findFood, entries, failed, reload } = useNutrition();
 
   const resolve = (vitaId: string): VitaFood | undefined => {
     const stored = findFood(vitaId);
@@ -66,6 +66,8 @@ export default function FavoriteFoods() {
             />
           ))}
         </View>
+      ) : failed.favorites ? (
+        <LoadFailure title="Your favorites couldn't be loaded" onRetry={() => void reload()} />
       ) : (
         <EmptyState
           icon="heart-outline"

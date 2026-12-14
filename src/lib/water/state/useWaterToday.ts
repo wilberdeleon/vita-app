@@ -33,6 +33,8 @@ export type WaterToday = {
   isLoading: boolean;
   /** Persistence failure message, or null. */
   error: string | null;
+  /** The day could not be read: `entries` is unknown, not empty. */
+  loadFailed: boolean;
 
   /** In log order, as stored. */
   entries: WaterEntry[];
@@ -66,7 +68,7 @@ export type WaterToday = {
 };
 
 export function useWaterToday(): WaterToday {
-  const { status, logDate, entries, goal, preferences, error } = useWater();
+  const { status, logDate, entries, goal, preferences, error, loadFailed } = useWater();
 
   return useMemo(() => {
     const unit = preferences.unit;
@@ -79,10 +81,11 @@ export function useWaterToday(): WaterToday {
       logDate,
       isLoading: status === 'loading',
       error,
+      loadFailed,
 
       entries,
       recentFirst: sortByLoggedAt(entries),
-      isEmpty: entries.length === 0,
+      isEmpty: entries.length === 0 && !loadFailed,
 
       totalMl: total,
       unit,
@@ -101,5 +104,5 @@ export function useWaterToday(): WaterToday {
       overLabel: past === null ? null : formatVolume(past, unit),
       isGoalMet: isGoalMet(total, goalInMl),
     };
-  }, [status, logDate, entries, goal, preferences, error]);
+  }, [status, logDate, entries, goal, preferences, error, loadFailed]);
 }

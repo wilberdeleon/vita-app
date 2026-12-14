@@ -47,5 +47,8 @@ export interface WaterRepository {
    * interface is the thing later slices code against; slice 3.4's 7-day view
    * is its first consumer.
    */
-  getRecentDays(maxDays: number): Promise<{ logDate: LogDate; entries: WaterEntry[] }[]>;
+  getRecentDays(
+    maxDays: number,
+    onUnreadable?: (logDate: LogDate) => void,
+  ): Promise<{ logDate: LogDate; entries: WaterEntry[] }[]>;
 }

@@ -53,19 +53,19 @@ describe('first run and round trips', () => {
     expect(await journeysRepo.getJourneys()).toEqual([done, active]);
   });
 
-  it('an empty list removes the key', async () => {
+  it('never drops a stored Journey that a save left out — there is no way to delete one', async () => {
     await journeysRepo.saveJourneys([active]);
     await journeysRepo.saveJourneys([]);
-    expect(await AsyncStorage.getItem(JourneyKeys.journeys)).toBeNull();
+    expect(await journeysRepo.getJourneys()).toEqual([active]);
   });
 });
 
-describe('malformed storage — dropped, never repaired, never invented', () => {
-  it('reads corrupt JSON and non-arrays as no Journey', async () => {
+describe('malformed storage — left out, never repaired, never invented', () => {
+  it('refuses to read corrupt JSON and non-arrays as no Journey', async () => {
     await AsyncStorage.setItem(JourneyKeys.journeys, '{not json');
-    expect(await journeysRepo.getJourneys()).toEqual([]);
+    await expect(journeysRepo.getJourneys()).rejects.toThrow('Stored data could not be read');
     await AsyncStorage.setItem(JourneyKeys.journeys, JSON.stringify({ active }));
-    expect(await journeysRepo.getJourneys()).toEqual([]);
+    await expect(journeysRepo.getJourneys()).rejects.toThrow('Stored data could not be read');
   });
 
   it.each([

@@ -226,7 +226,7 @@ describe('custom definitions', () => {
 
     let definitionId = '';
     await act(async () => {
-      const definition = await peptides.createCustomDefinition('  My Blend  ');
+      const definition = (await peptides.createCustomDefinition('  My Blend  '))!;
       definitionId = definition.id;
       await peptides.addSetup(definition.id);
     });
@@ -244,7 +244,7 @@ describe('custom definitions', () => {
     await mount(repository);
 
     await act(async () => {
-      const definition = await peptides.createCustomDefinition('Shared');
+      const definition = (await peptides.createCustomDefinition('Shared'))!;
       await peptides.addSetup(definition.id);
       await peptides.addSetup(definition.id);
     });
@@ -377,7 +377,7 @@ describe('definition resolution', () => {
     await mount(repository);
 
     await act(async () => {
-      const definition = await peptides.createCustomDefinition('Mine');
+      const definition = (await peptides.createCustomDefinition('Mine'))!;
       await peptides.addSetup('catalog:semaglutide');
       await peptides.addSetup(definition.id);
     });
@@ -455,7 +455,7 @@ describe('loading and failure', () => {
     expect(view.isLoading).toBe(false);
   });
 
-  it('keeps the optimistic value on a save failure and says it may not persist', async () => {
+  it('shows only what is stored when a save fails, and says so', async () => {
     const { repository } = fakeRepository();
     const failing: PeptideRepository = {
       ...repository,
@@ -469,7 +469,7 @@ describe('loading and failure', () => {
       await peptides.addSetup('catalog:semaglutide');
     });
 
-    expect(view.active).toHaveLength(1);
-    expect(view.error).toBe("We couldn't save that. Your changes may not persist.");
+    expect(view.active).toHaveLength(0);
+    expect(view.error).toBe("We couldn't save that. Nothing was changed.");
   });
 });

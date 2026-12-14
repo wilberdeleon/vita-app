@@ -61,6 +61,7 @@ export function collapseToRecents(entries: FoodEntry[], limit: number): RecentFo
 export function useRecentFoods(repository: NutritionRepository = asyncStorageNutritionRepository): {
   recents: RecentFood[];
   isLoading: boolean;
+  loadFailed: boolean;
   reload: () => void;
 } {
   // Today's entries come from shared state; re-reading when they change is
@@ -68,6 +69,7 @@ export function useRecentFoods(repository: NutritionRepository = asyncStorageNut
   const { entries } = useNutrition();
   const [recents, setRecents] = useState<RecentFood[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   const reload = useCallback(() => setAttempt((value) => value + 1), []);
@@ -84,8 +86,9 @@ export function useRecentFoods(repository: NutritionRepository = asyncStorageNut
         // resolves in Food Detail even after the search cache expired.
         rememberFoods(collapsed.map((recent) => recent.food));
         setRecents(collapsed);
+        setLoadFailed(false);
       } catch {
-        if (active) setRecents([]);
+        if (active) setLoadFailed(true);
       } finally {
         if (active) setIsLoading(false);
       }
@@ -96,5 +99,5 @@ export function useRecentFoods(repository: NutritionRepository = asyncStorageNut
     };
   }, [repository, entries, attempt]);
 
-  return { recents, isLoading, reload };
+  return { recents, isLoading, loadFailed, reload };
 }

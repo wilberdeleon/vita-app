@@ -90,7 +90,7 @@ function parseGoal(raw: string): number | null {
  * someone's goal is a nutrition recommendation and VITA makes none.
  */
 export default function NutritionGoals() {
-  const { status, targets, updateTargets } = useNutrition();
+  const { status, targets, updateTargets, failed } = useNutrition();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
 
@@ -136,18 +136,20 @@ export default function NutritionGoals() {
     // Every field blank is not an empty goal — it is no goal, which is what
     // `null` means everywhere else in the model.
     const goals = Object.keys(next).length > 0 ? next : null;
-    await updateTargets(goals);
-    showToast({ message: goals ? 'Goals saved' : 'Goals cleared' });
+    const saved = await updateTargets(goals);
+    showToast({
+      message: !saved ? "We couldn't save your goals. Try again." : goals ? 'Goals saved' : 'Goals cleared',
+    });
     setSaving(false);
   };
 
   const clear = async () => {
     if (saving) return;
     setSaving(true);
-    setDraft({ calories: '', protein: '' });
     // Clearing restores *no goal* — never the figures 5.6A removed.
-    await updateTargets(null);
-    showToast({ message: 'Goals cleared' });
+    const cleared = await updateTargets(null);
+    if (cleared) setDraft({ calories: '', protein: '' });
+    showToast({ message: cleared ? 'Goals cleared' : "We couldn't clear your goals. Try again." });
     setSaving(false);
   };
 
@@ -159,6 +161,12 @@ export default function NutritionGoals() {
         Set the daily goals you want Fuel to measure against. Both are optional — leave one blank
         and Fuel simply shows the total. Carbs and fat are always shown as totals.
       </Text>
+
+      {failed.targets ? (
+        <Text style={[styles.note, { color: surfaces.textSecondary }]}>
+          We couldn't load your saved goals, so these fields are blank. Saving replaces them.
+        </Text>
+      ) : null}
 
       <SectionHeader title="Daily goals" />
 

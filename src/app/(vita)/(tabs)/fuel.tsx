@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Screen } from '../../../components/ui';
+import { LoadFailure, Screen } from '../../../components/ui';
 import { ArrangeableSection } from '../../../features/fuel/components/ArrangeableSection';
 import { AddFoodAction } from '../../../features/fuel/components/FuelActions';
 import { CustomizeFuelSheet } from '../../../features/fuel/components/CustomizeFuelSheet';
@@ -24,7 +24,7 @@ import {
 import { useFuelLayout } from '../../../features/fuel/useFuelLayout';
 import { useFuelSetup } from '../../../features/fuel/useFuelSetup';
 import { formatLogDateShort } from '../../../lib/daily';
-import { useDailyNutrition, type MealSlot } from '../../../lib/nutrition';
+import { useDailyNutrition, useNutrition, type MealSlot } from '../../../lib/nutrition';
 import { compactPeptidesView, usePeptides } from '../../../lib/peptides';
 import { compactWaterView, useWaterToday } from '../../../lib/water';
 import { vitaHaptic } from '../../../lib/haptics';
@@ -92,6 +92,7 @@ type Props = {
  */
 export default function Fuel({ layout: layoutOverride }: Props = {}) {
   const today = useDailyNutrition();
+  const { reload } = useNutrition();
   const water = useWaterToday();
   const peptides = usePeptides();
   const persisted = useFuelLayout();
@@ -133,9 +134,13 @@ export default function Fuel({ layout: layoutOverride }: Props = {}) {
   };
 
   const section = (id: FuelSection) => {
+    // Totals and meals for a day that could not be read would all say zero.
+    if (today.loadFailed && (id === 'dayStrip' || id === 'meals')) return null;
     switch (id) {
       case 'nutrition':
-        return (
+        return today.loadFailed ? (
+          <LoadFailure title="Your food log couldn't be loaded" onRetry={() => void reload()} />
+        ) : (
           <NutritionContext
             today={today}
             waterHasGoal={water.hasGoal}
@@ -178,7 +183,7 @@ export default function Fuel({ layout: layoutOverride }: Props = {}) {
       case 'peptides':
         return (
           <CompactPeptidesModule
-            view={compactPeptidesView(peptides.today, peptides.isEmpty, peptides.isLoading)}
+            view={compactPeptidesView(peptides.today, peptides.isEmpty, peptides.isLoading, peptides.loadFailed)}
             size={sectionSize(layout, 'peptides')}
             onOpen={() => router.push('/peptides')}
             onLongPress={enterArranging}
@@ -228,7 +233,7 @@ export default function Fuel({ layout: layoutOverride }: Props = {}) {
         onDoneArranging={() => setArranging(false)}
       />
 
-      {today.error ? (
+      {today.error && !today.loadFailed ? (
         <Text style={[styles.error, { color: palette.fat }]}>{today.error}</Text>
       ) : null}
 
@@ -266,7 +271,7 @@ export default function Fuel({ layout: layoutOverride }: Props = {}) {
         * carrying its own `+`, a second row of the same four names is the
         * duplication this screen keeps being rescued from.
         */}
-      {arranging ? null : <AddFoodAction onPress={() => addFood()} />}
+      {arranging || today.loadFailed ? null : <AddFoodAction onPress={() => addFood()} />}
 
       <CustomizeFuelSheet
         visible={customizing}

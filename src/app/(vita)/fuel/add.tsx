@@ -72,8 +72,8 @@ export default function AddFood() {
 
   const [query, setQuery] = useState('');
   const { status, results, retry } = useFoodSearch(query);
-  const { favorites, findFood, entries } = useNutrition();
-  const { recents } = useRecentFoods();
+  const { favorites, findFood, entries, failed } = useNutrition();
+  const { recents, loadFailed: recentsFailed } = useRecentFoods();
   const { surfaces } = useTheme();
 
   const searching = query.trim().length > 0;
@@ -193,7 +193,9 @@ export default function AddFood() {
           {recentFoods.length === 0 && favoriteFoods.length === 0 ? (
             <EmptyState
               icon="search-outline"
-              title="Nothing logged yet"
+              title={
+                failed.favorites || recentsFailed ? "Your recent foods couldn't be loaded" : 'Nothing logged yet'
+              }
               body="Search for a food, or scan a barcode."
             />
           ) : null}

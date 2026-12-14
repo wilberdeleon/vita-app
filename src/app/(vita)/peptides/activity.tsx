@@ -2,7 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { EmptyState, PressableScale, Screen, ScreenHeader } from '../../../components/ui';
+import {
+  MissingRecord,
+  PressableScale,
+  Screen,
+  ScreenHeader,
+} from '../../../components/ui';
 import { MonthSummary } from '../../../features/peptides/components/MonthSummary';
 import {
   countAllRoutines,
@@ -78,7 +83,7 @@ const MAX_MARKS = 4;
  * question of storage that the routine calendar does, through the same hook.
  */
 export default function PeptideActivity() {
-  const { today } = usePeptideContext();
+  const { today, status, loadFailed, reload } = usePeptideContext();
   const { needsSetup, today: todayRoutines, active, inactive } = usePeptides();
   const { surfaces } = useTheme();
 
@@ -121,8 +126,10 @@ export default function PeptideActivity() {
     return (
       <Screen>
         <ScreenHeader title="Monthly activity" subtitle="All routines" back />
-        <EmptyState
-          icon="calendar-outline"
+        <MissingRecord
+          isLoading={status === 'loading'}
+          loadFailed={loadFailed}
+          onRetry={() => void reload()}
           title="No routines yet"
           body="Once you're tracking something, its history collects here."
         />

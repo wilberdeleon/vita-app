@@ -8,6 +8,7 @@ import {
   ScreenHeader,
   SectionHeader,
   TextField,
+  useToast,
 } from '../../../components/ui';
 import { MealContext } from '../../../features/fuel/components/MealContext';
 import { macroAccent } from '../../../features/fuel/macroAccent';
@@ -72,6 +73,7 @@ export default function AddFoodManually() {
   const meal = parseMealSlot(params.meal);
   const { surfaces, scheme } = useTheme();
   const { saveCustomFood } = useNutrition();
+  const { showToast } = useToast();
 
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
@@ -157,7 +159,11 @@ export default function AddFoodManually() {
       nutrition,
     });
 
-    await saveCustomFood(food);
+    if (!(await saveCustomFood(food))) {
+      setSaving(false);
+      showToast({ message: "We couldn't save that food. Try again." });
+      return;
+    }
 
     // `replace`, not `push`: the form has done its job, and backing out of Food
     // Detail should return to Add Food rather than to a filled-in form that

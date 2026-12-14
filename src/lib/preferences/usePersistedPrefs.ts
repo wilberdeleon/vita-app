@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { readJson, writeJson } from '../daily/storage';
+import { readPreference, writeJson } from '../daily/storage';
 
 /** A value, or a function of the current one — `useState`'s own shape. */
 export type PrefsUpdate<T> = T | ((current: T) => T);
@@ -63,16 +63,18 @@ export function usePersistedPrefs<T>(
   // identity on every render.
   const valueRef = useRef(value);
   valueRef.current = value;
+  /** A choice made before the stored value arrives wins over it. */
+  const chosen = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
 
     void (async () => {
       try {
-        const stored = await readJson(key);
+        const stored = await readPreference(key);
         // `null` means nothing was ever saved — a user who has not customised
         // anything, not an error. They get the fallback.
-        if (!cancelled && stored !== null) setValueState(normalizeRef.current(stored));
+        if (!cancelled && !chosen.current && stored !== null) setValueState(normalizeRef.current(stored));
       } catch (error) {
         if (__DEV__) console.warn(`[prefs] could not read ${key}`, error);
       } finally {
@@ -92,6 +94,7 @@ export function usePersistedPrefs<T>(
 
       // The UI changes immediately and does not wait on storage. A layout that
       // lagged a tap behind a disk write would feel broken.
+      chosen.current = true;
       valueRef.current = next;
       setValueState(next);
       void (async () => {

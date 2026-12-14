@@ -115,7 +115,10 @@ export default function PeptideDetail() {
            * it, falling back to a replace when the user deep-linked in and
            * there is no Home below.
            */
-          await addToRoutine(definition.id);
+          if (!(await addToRoutine(definition.id))) {
+            showToast({ message: "We couldn't save that. Nothing was changed." });
+            return;
+          }
           showToast({ message: `${definition.name} added to your routine.` });
           router.dismissTo('/peptides');
         }}

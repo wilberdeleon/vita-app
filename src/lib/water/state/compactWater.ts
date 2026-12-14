@@ -53,6 +53,10 @@ export function compactWaterView(today: WaterToday): CompactWaterView {
     return { value: '—', detail: '', spoken: 'Water. Loading.', progress: null };
   }
 
+  if (today.loadFailed) {
+    return { value: '—', detail: "Couldn't load", spoken: "Water. Today's log couldn't be loaded.", progress: null };
+  }
+
   /*
    * A percentage fits inside a compact module; a volume with a unit does not
    * always. With a goal the percentage is the headline and the volumes are

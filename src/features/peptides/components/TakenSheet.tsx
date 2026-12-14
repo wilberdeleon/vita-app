@@ -36,7 +36,8 @@ type Props = {
   /** Recent history, only to show what was recorded last. Never a default. */
   history: readonly PeptideLogEntry[];
   onCancel: () => void;
-  onConfirm: (draft: PeptideLogDraft) => void;
+  /** Resolves whether it was stored. On `false` the sheet stays open with everything typed. */
+  onConfirm: (draft: PeptideLogDraft) => Promise<boolean>;
 };
 
 /**
@@ -144,8 +145,13 @@ export function TakenSheet({
 
   const previous = lastRecordedSite(history);
 
-  const confirm = () => {
-    if (!valid) return;
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const confirm = async () => {
+    if (!valid || saving) return;
+    setSaving(true);
+    setFailed(false);
 
     /**
      * Now, as local wall-clock time.
@@ -157,13 +163,17 @@ export function TakenSheet({
     const now = new Date();
     const loggedAt = fromDateAndTime(logDate, time.trim()) ?? now.toISOString();
 
-    onConfirm({
+    const saved = await onConfirm({
       authoredAmount: parsed,
       authoredUnit: unit,
       loggedAt,
       ...(site ? { site } : {}),
       ...(notes.trim() ? { notes: notes.trim() } : {}),
     });
+    // Once stored, the screen closes this sheet.
+    if (saved) return;
+    setSaving(false);
+    setFailed(true);
   };
 
   return (
@@ -276,11 +286,16 @@ export function TakenSheet({
             accessibilityLabel="Notes, optional"
           />
 
+          {failed ? (
+            <Text style={[styles.failed, { color: surfaces.textSecondary }]} accessibilityRole="alert">
+              We couldn't save that. Nothing was recorded — try again.
+            </Text>
+          ) : null}
           <Button
             label="Confirm Taken"
             color={palette.peptide}
-            onPress={confirm}
-            disabled={!valid}
+            onPress={() => void confirm()}
+            disabled={!valid || saving}
           />
         </ScrollView>
 
@@ -295,6 +310,9 @@ export function TakenSheet({
 }
 
 const styles = StyleSheet.create({
+  failed: {
+    ...typography.caption,
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.4)',

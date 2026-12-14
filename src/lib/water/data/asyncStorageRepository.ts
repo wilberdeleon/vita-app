@@ -3,19 +3,15 @@
  *
  * Everything read back is validated before use, on the same principle as the
  * nutrition repository: persisted JSON is only as trustworthy as the last
- * write, and a malformed record is **dropped rather than repaired**. A
- * guessed amount in a health log is worse than a missing one — and unlike a
- * missing one, it is invisible.
- *
- * Nothing here rewrites storage to "fix" what it read. A corrupted record is
- * ignored on read and disappears the next time the day is saved for a real
- * reason; it is never silently repaired behind the user's back.
+ * write, and a malformed record is left out rather than repaired. A guessed
+ * amount in a health log is worse than a missing one — and unlike a missing
+ * one, it is invisible. Left-out records stay on disk.
  */
 
 import { isValidLogDate, type LogDate } from '../../daily/dates';
 import { createDayKeyedStore } from '../../daily/dayStore';
 import { isNonEmptyString, isPositiveNumber, isRecord } from '../../daily/guards';
-import { readJson, writeJson } from '../../daily/storage';
+import { readJson, readPreference, writeJson } from '../../daily/storage';
 import type { WaterEntry, WaterGoal, WaterPreferences } from '../model/types';
 import { isVolumeUnit } from '../model/units';
 import type { WaterRepository } from './WaterRepository';
@@ -92,7 +88,7 @@ export const asyncStorageWaterRepository: WaterRepository = {
   },
 
   async getPreferences(): Promise<WaterPreferences | null> {
-    return parsePreferences(await readJson(WaterKeys.preferences));
+    return parsePreferences(await readPreference(WaterKeys.preferences));
   },
 
   async savePreferences(preferences: WaterPreferences): Promise<void> {
@@ -102,8 +98,8 @@ export const asyncStorageWaterRepository: WaterRepository = {
     await writeJson(WaterKeys.preferences, preferences);
   },
 
-  async getRecentDays(maxDays: number) {
-    const days = await dayStore.getRecentDays(maxDays);
+  async getRecentDays(maxDays, onUnreadable) {
+    const days = await dayStore.getRecentDays(maxDays, onUnreadable);
     return days.map((day) => ({ logDate: day.logDate, entries: day.records }));
   },
 };

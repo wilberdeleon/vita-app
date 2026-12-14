@@ -222,7 +222,9 @@ describe('logging, editing and removing', () => {
     const fake = fakeRepository({ entries: { [TODAY]: [seeded] } });
     const app = await mount(fake.repository);
 
-    await act(async () => app.context.removeEntry(seeded.id));
+    await act(async () => {
+      await app.context.removeEntry(seeded.id);
+    });
 
     expect(app.daily.entries).toEqual([]);
     expect(app.daily.nutrition.calories).toBe(0);
@@ -235,8 +237,12 @@ describe('logging, editing and removing', () => {
     const fake = fakeRepository({ entries: { [TODAY]: [first, second] } });
     const app = await mount(fake.repository);
 
-    await act(async () => app.context.removeEntry(first.id));
-    await act(async () => app.context.restoreEntry(first, 0));
+    await act(async () => {
+      await app.context.removeEntry(first.id);
+    });
+    await act(async () => {
+      await app.context.restoreEntry(first, 0);
+    });
 
     expect(app.daily.entries.map((entry) => entry.id)).toEqual([first.id, second.id]);
   });
@@ -247,7 +253,9 @@ describe('logging, editing and removing', () => {
     const app = await mount(fake.repository);
     expect(app.daily.nutrition.calories).toBe(300);
 
-    await act(async () => app.context.removeEntry(seeded.id));
+    await act(async () => {
+      await app.context.removeEntry(seeded.id);
+    });
     expect(app.daily.nutrition.calories).toBe(0);
 
     await act(async () => {
@@ -298,7 +306,9 @@ describe('favourites and My Foods', () => {
     await act(async () => {
       await app.context.saveCustomFood(custom);
     });
-    await act(async () => app.context.removeCustomFood('vita-custom:x'));
+    await act(async () => {
+      await app.context.removeCustomFood('vita-custom:x');
+    });
 
     expect(app.context.findFood('vita-custom:x')).toBeUndefined();
   });
@@ -374,11 +384,15 @@ describe('goals', () => {
     const fake = fakeRepository();
     const app = await mount(fake.repository);
 
-    await act(async () => app.context.updateTargets({ calories: 2200, protein: 150 }));
+    await act(async () => {
+      await app.context.updateTargets({ calories: 2200, protein: 150 });
+    });
     expect(fake.targets()).toEqual({ calories: 2200, protein: 150 });
     expect(app.daily.targets).toEqual({ calories: 2200, protein: 150 });
 
-    await act(async () => app.context.updateTargets(null));
+    await act(async () => {
+      await app.context.updateTargets(null);
+    });
     // Clearing restores *no goal* — never the old synthetic figures.
     expect(fake.targets()).toBeNull();
     expect(app.daily.targets).toBeNull();

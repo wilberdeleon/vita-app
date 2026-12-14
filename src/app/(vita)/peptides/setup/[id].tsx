@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import {
-  EmptyState,
+  MissingRecord,
   PressableScale,
   Screen,
   ScreenHeader,
@@ -37,7 +37,7 @@ export default function EditPeptideSetup() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const setupId = decodeURIComponent(id ?? '');
 
-  const { updateSetup, completeSetup } = usePeptideContext();
+  const { updateSetup, completeSetup, status, loadFailed, reload } = usePeptideContext();
   const resolved = useResolvedSetup(setupId);
   const { showToast } = useToast();
   const { surfaces } = useTheme();
@@ -62,10 +62,12 @@ export default function EditPeptideSetup() {
     return (
       <Screen>
         <ScreenHeader title="Routine Setup" back />
-        <EmptyState
-          icon="help-circle-outline"
+        <MissingRecord
+          isLoading={status === 'loading'}
+          loadFailed={loadFailed}
           title="This setup is no longer available"
           body="It may have been removed already."
+          onRetry={() => void reload()}
         />
       </Screen>
     );
@@ -91,7 +93,11 @@ export default function EditPeptideSetup() {
     if (!isValid || saving) return;
     setSaving(true);
     if (needsSetup) {
-      await completeSetup(setup.id, value);
+      if (!(await completeSetup(setup.id, value))) {
+        setSaving(false);
+        showToast({ message: "We couldn't save that. Nothing was changed." });
+        return;
+      }
       showToast({ message: `${definition.name} is ready` });
       /*
        * Ends on Peptides, by name (founder direction, 5.5C §57) — and
@@ -118,7 +124,11 @@ export default function EditPeptideSetup() {
       return;
     }
 
-    await updateSetup(setup.id, value);
+    if (!(await updateSetup(setup.id, value))) {
+      setSaving(false);
+      showToast({ message: "We couldn't save that. Nothing was changed." });
+      return;
+    }
     showToast({ message: `Updated · ${definition.name}` });
     router.back();
   };

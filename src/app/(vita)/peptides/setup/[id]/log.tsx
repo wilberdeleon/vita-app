@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import {
   Button,
-  EmptyState,
+  MissingRecord,
   Screen,
   ScreenHeader,
   useToast,
@@ -34,7 +34,7 @@ export default function LogPeptide() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const setupId = decodeURIComponent(id ?? '');
 
-  const { addLog, logsForSetup } = usePeptideContext();
+  const { addLog, logsForSetup, status, loadFailed, reload } = usePeptideContext();
   const resolved = useResolvedSetup(setupId);
   const { showToast } = useToast();
   const { surfaces } = useTheme();
@@ -46,10 +46,12 @@ export default function LogPeptide() {
     return (
       <Screen>
         <ScreenHeader title="Log" back />
-        <EmptyState
-          icon="help-circle-outline"
+        <MissingRecord
+          isLoading={status === 'loading'}
+          loadFailed={loadFailed}
           title="This setup is no longer available"
           body="It may have been removed already."
+          onRetry={() => void reload()}
         />
       </Screen>
     );
@@ -64,7 +66,11 @@ export default function LogPeptide() {
   const save = async () => {
     if (!draft || saving) return;
     setSaving(true);
-    await addLog(setup.id, draft);
+    if (!(await addLog(setup.id, draft))) {
+      setSaving(false);
+      showToast({ message: "We couldn't save that. Nothing was recorded." });
+      return;
+    }
     showToast({ message: `Logged · ${name}` });
     router.back();
   };

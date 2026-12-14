@@ -12,24 +12,21 @@
  * arrays of already-validated records in and out of keys. Everything
  * domain-specific lives in the caller's parser and repository.
  *
- * `src/lib/nutrition` is NOT retrofitted onto this. It is approved, merged,
- * and working; rewriting its storage layer to prove a new abstraction would
- * be regression risk bought with no user-visible gain. Consolidating it is a
- * later opportunity, not slice 3.1 work.
+ * `src/lib/nutrition` predates this and keeps its own day keys.
  */
 
 import { isValidLogDate, type LogDate } from './dates';
 import { dayKey, dayKeyPrefix, type StorageDomain } from './keys';
-import { allKeys, readJson, removeKey, writeJson } from './storage';
+import { UnreadableDataError, allKeys, readRecords, saveRecords, sortWith } from './storage';
 
 /**
  * Validates one stored record.
  *
  * Receives the day it was read from so a domain can reject a record whose own
  * date contradicts its key — keeping it would double-count it the moment its
- * real day is opened. Returns `null` to drop the record: a malformed entry is
- * dropped rather than repaired, because a guessed value in a health log is
- * worse than a missing one.
+ * real day is opened. Returns `null` to leave the record out: it is not
+ * repaired, because a guessed value in a health log is worse than a missing
+ * one, and it stays on disk (see `saveRecords`).
  */
 export type RecordParser<T> = (value: unknown, logDate: LogDate) => T | null;
 
@@ -51,8 +48,11 @@ export type DayKeyedStore<T> = {
    * normal — nobody logs every day — and walking dates would read nothing on
    * every skipped one. Days are returned grouped and unflattened, because how
    * to order records *within* a day is a domain question, not this one's.
+   *
+   * One damaged day must not hide the others: it is skipped and reported
+   * through `onUnreadable`. A failure of storage itself still rejects.
    */
-  getRecentDays(maxDays: number): Promise<DayRecords<T>[]>;
+  getRecentDays(maxDays: number, onUnreadable?: (logDate: LogDate) => void): Promise<DayRecords<T>[]>;
   /**
    * Every written day between two dates, inclusive, oldest first.
    *
@@ -63,7 +63,9 @@ export type DayKeyedStore<T> = {
    * days it actually covers rather than "the most recent sixty".
    *
    * Nothing is written, nothing is migrated, and no key is touched. Days with
-   * no records are simply absent, exactly as in `getRecentDays`.
+   * no records are simply absent, exactly as in `getRecentDays`. A day that
+   * cannot be read rejects the whole range, so a gap is never mistaken for a
+   * day with nothing in it.
    */
   getDaysInRange(startDate: LogDate, endDate: LogDate): Promise<DayRecords<T>[]>;
   /**
@@ -76,31 +78,17 @@ export type DayKeyedStore<T> = {
 export function createDayKeyedStore<T>(domain: StorageDomain, parse: RecordParser<T>): DayKeyedStore<T> {
   const prefix = dayKeyPrefix(domain);
 
-  async function getDay(logDate: LogDate): Promise<T[]> {
-    const parsed = await readJson(dayKey(domain, logDate));
-    if (!Array.isArray(parsed)) return [];
+  const sorterFor = (logDate: LogDate) => sortWith((value) => parse(value, logDate));
 
-    const records: T[] = [];
-    for (const candidate of parsed) {
-      const record = parse(candidate, logDate);
-      if (record !== null) records.push(record);
-    }
-    return records;
+  async function getDay(logDate: LogDate): Promise<T[]> {
+    return readRecords(dayKey(domain, logDate), sorterFor(logDate));
   }
 
   return {
     getDay,
 
     async saveDay(logDate: LogDate, records: T[]): Promise<void> {
-      const key = dayKey(domain, logDate);
-      if (records.length === 0) {
-        // Empty days are removed rather than stored as `[]`, so clearing a day
-        // leaves no residue and a history view can treat key presence as
-        // "this day has something in it".
-        await removeKey(key);
-        return;
-      }
-      await writeJson(key, records);
+      await saveRecords(dayKey(domain, logDate), records, sorterFor(logDate));
     },
 
     async getDaysInRange(startDate: LogDate, endDate: LogDate): Promise<DayRecords<T>[]> {
@@ -135,7 +123,7 @@ export function createDayKeyedStore<T>(domain: StorageDomain, parse: RecordParse
       return logDates.reduce((oldest, day) => (day < oldest ? day : oldest));
     },
 
-    async getRecentDays(maxDays: number): Promise<DayRecords<T>[]> {
+    async getRecentDays(maxDays, onUnreadable) {
       if (maxDays <= 0) return [];
 
       const keys = await allKeys();
@@ -148,7 +136,15 @@ export function createDayKeyedStore<T>(domain: StorageDomain, parse: RecordParse
         .slice(0, maxDays);
 
       const days = await Promise.all(
-        logDates.map(async (logDate) => ({ logDate, records: await getDay(logDate) })),
+        logDates.map(async (logDate) => {
+          try {
+            return { logDate, records: await getDay(logDate) };
+          } catch (error) {
+            if (!(error instanceof UnreadableDataError)) throw error;
+            onUnreadable?.(logDate);
+            return { logDate, records: [] };
+          }
+        }),
       );
 
       // A day whose records all failed validation is not a day with history.

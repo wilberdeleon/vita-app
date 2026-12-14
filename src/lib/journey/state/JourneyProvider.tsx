@@ -17,8 +17,9 @@
  * Journey, so it is shown nowhere. The impossible visible state — an active
  * Journey with no start — cannot occur.
  *
- * Nothing here is created for the user: no Journey on first run, none from
- * old 6.4 weigh-ins, none to recover from a broken store.
+ * Nothing here is created for the user: no Journey on first run, and none
+ * from old 6.4 weigh-ins. If the stored Journeys cannot be read, none can be
+ * started either: one may already be active.
  */
 
 import {
@@ -32,6 +33,7 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { todayLogDate, type LogDate } from '../../daily/dates';
+import { createSafeList } from '../../daily/safeList';
 import { asyncStorageJourneyRepository } from '../data/asyncStorageJourneyRepository';
 import type { JourneyRepository } from '../data/JourneyRepository';
 import { createWeightEntry } from '../model/entries';
@@ -65,6 +67,10 @@ export type JourneyContextValue = {
   /** Derived: completed Journeys, most recently finished first. */
   past: Journey[];
   error: string | null;
+  /** Journeys or their weigh-ins could not be read. Not the same as having none. */
+  loadFailed: boolean;
+  /** Reads both again. */
+  reload: () => Promise<void>;
   /** Resolves the new Journey, or `null` when nothing could be saved (and nothing was). */
   startJourney: (input: StartJourneyInput) => Promise<Journey | null>;
   extendJourney: (id: string, newEnd: LogDate) => Promise<boolean>;
@@ -84,41 +90,58 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
   const [status, setStatus] = useState<'loading' | 'ready'>('loading');
   const [journeys, setJourneys] = useState<Journey[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const journeysRef = useRef<Journey[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const list = useMemo(
+    () => createSafeList(repository.getJourneys, repository.saveJourneys),
+    [repository],
+  );
+  const mounted = useRef(true);
 
   // The weigh-in boundary (6.7 correction): WeightProvider asks this lookup
   // for a Journey's start day before any Journey-owned write.
   const { setJourneyStarts } = weight;
   useEffect(() => {
-    setJourneyStarts((id) => journeysRef.current.find((journey) => journey.id === id)?.startDate ?? null);
+    setJourneyStarts((id) => list.peek()?.find((journey) => journey.id === id)?.startDate ?? null);
     return () => setJourneyStarts(() => null);
-  }, [setJourneyStarts]);
+  }, [setJourneyStarts, list]);
+
+  const load = useCallback(async () => {
+    setStatus('loading');
+    try {
+      await list.load();
+      if (!mounted.current) return;
+      setJourneys(list.peek() ?? []);
+      setLoadFailed(false);
+      setError(null);
+    } catch {
+      if (!mounted.current) return;
+      setLoadFailed(true);
+      setError("We couldn't load your Journeys.");
+    } finally {
+      if (mounted.current) setStatus('ready');
+    }
+  }, [list]);
 
   useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const stored = await repository.getJourneys();
-        if (cancelled) return;
-        journeysRef.current = stored;
-        setJourneys(stored);
-      } catch {
-        if (!cancelled) setError("We couldn't load your Journeys.");
-      } finally {
-        if (!cancelled) setStatus('ready');
-      }
-    })();
+    mounted.current = true;
+    void load();
     return () => {
-      cancelled = true;
+      mounted.current = false;
     };
-  }, [repository]);
+  }, [load]);
 
-  const save = useCallback(
-    async (next: Journey[]): Promise<boolean> => {
+  const { reload: reloadWeight } = weight;
+  const reload = useCallback(async () => {
+    await Promise.all([load(), reloadWeight()]);
+  }, [load, reloadWeight]);
+
+  const commit = useCallback(
+    async (change: (current: Journey[]) => Journey[] | null): Promise<boolean> => {
       try {
-        await repository.saveJourneys(next);
-        journeysRef.current = next;
+        const next = await list.update(change);
+        if (next === null) return false;
         setJourneys(next);
+        setLoadFailed(false);
         setError(null);
         return true;
       } catch {
@@ -126,47 +149,53 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
         return false;
       }
     },
-    [repository],
+    [list],
   );
 
   const startJourney = useCallback(
     async ({ name, plannedEndDate, startingWeight, unit, now = new Date() }: StartJourneyInput) => {
-      if (activeJourney(journeysRef.current)) return null;
+      try {
+        if (activeJourney(await list.current())) return null;
+      } catch {
+        setError("We couldn't load your Journeys.");
+        return null;
+      }
       const journey = createJourney({ name, plannedEndDate, now });
       const first = createWeightEntry({ weight: startingWeight, unit, loggedAt: now, journeyId: journey.id });
 
       if (!(await weight.restoreEntry(first))) return null;
-      if (!(await save(addJourney(journeysRef.current, journey)))) {
+      // Checked again inside the change: two quick taps must not start two.
+      if (!(await commit((current) => (activeJourney(current) ? null : addJourney(current, journey))))) {
         await weight.removeEntry(first.id);
         return null;
       }
       return journey;
     },
-    [weight, save],
+    [weight, list, commit],
   );
 
   const extend = useCallback(
-    async (id: string, newEnd: LogDate) => {
-      const journey = journeysRef.current.find((candidate) => candidate.id === id);
-      if (!journey) return false;
-      let next: Journey;
-      try {
-        next = extendJourney(journey, newEnd, today(), new Date());
-      } catch {
-        return false;
-      }
-      return save(replaceJourney(journeysRef.current, next));
-    },
-    [save, today],
+    (id: string, newEnd: LogDate) =>
+      commit((current) => {
+        const journey = current.find((candidate) => candidate.id === id);
+        if (!journey) return null;
+        try {
+          return replaceJourney(current, extendJourney(journey, newEnd, today(), new Date()));
+        } catch {
+          return null;
+        }
+      }),
+    [commit, today],
   );
 
   const finish = useCallback(
-    async (id: string) => {
-      const journey = journeysRef.current.find((candidate) => candidate.id === id);
-      if (!journey || journey.status !== 'active') return false;
-      return save(replaceJourney(journeysRef.current, completeJourney(journey)));
-    },
-    [save],
+    (id: string) =>
+      commit((current) => {
+        const journey = current.find((candidate) => candidate.id === id);
+        if (!journey || journey.status !== 'active') return null;
+        return replaceJourney(current, completeJourney(journey));
+      }),
+    [commit],
   );
 
   const value = useMemo<JourneyContextValue>(
@@ -175,12 +204,14 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
       journeys,
       active: activeJourney(journeys),
       past: pastJourneys(journeys),
-      error,
+      error: error ?? weight.error,
+      loadFailed: loadFailed || weight.loadFailed,
+      reload,
       startJourney,
       extendJourney: extend,
       finishJourney: finish,
     }),
-    [status, weight.status, journeys, error, startJourney, extend, finish],
+    [status, weight.status, weight.error, weight.loadFailed, journeys, error, loadFailed, reload, startJourney, extend, finish],
   );
 
   return <JourneyContext.Provider value={value}>{children}</JourneyContext.Provider>;

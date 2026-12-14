@@ -40,6 +40,7 @@ export function scheduleItemsFromRoutines(today: readonly TodayRoutine[]): Sched
 type Props = {
   items: readonly ScheduleItem[];
   isLoading: boolean;
+  loadFailed?: boolean;
 };
 
 /**
@@ -74,7 +75,7 @@ type Props = {
  * Tapping a row opens that routine, where the real Taken flow lives. The
  * logging sheet is not rebuilt here.
  */
-export function TodaySchedule({ items, isLoading }: Props) {
+export function TodaySchedule({ items, isLoading, loadFailed = false }: Props) {
   const { surfaces } = useTheme();
 
   if (isLoading) return null;
@@ -84,7 +85,9 @@ export function TodaySchedule({ items, isLoading }: Props) {
       <Text style={[styles.heading, { color: surfaces.textTertiary }]}>TODAY'S SCHEDULE</Text>
 
       {items.length === 0 ? (
-        <Text style={[styles.empty, { color: surfaces.textTertiary }]}>Nothing scheduled today</Text>
+        <Text style={[styles.empty, { color: surfaces.textTertiary }]}>
+          {loadFailed ? "Your routines couldn't be loaded" : 'Nothing scheduled today'}
+        </Text>
       ) : (
         <View style={styles.list}>
           {items.map((item, index) => {

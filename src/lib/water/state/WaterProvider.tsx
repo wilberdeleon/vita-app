@@ -1,12 +1,9 @@
 /**
  * The single source of truth for hydration state.
  *
- * Built on Context + `useReducer` with refs shadowing state, deliberately
- * mirroring `NutritionProvider` rather than abstracting a shared
- * `TrackerProvider<T>`. The two providers look alike because the *pattern* is
- * right, not because the domains are the same — Water has a goal and a unit
- * preference, nutrition has targets, custom foods, and favorites. A generic
- * built to satisfy both would hide what each one actually does.
+ * Context + `useReducer`, deliberately shaped like `NutritionProvider` rather
+ * than sharing a generic one; what they do share is `SafeList`, which owns
+ * every read and write of a stored day.
  *
  *   WaterEntry[]  →  WaterState  →  derived totals  →  Water screen + Fuel
  */
@@ -22,6 +19,7 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { todayLogDate, type LogDate } from '../../daily/dates';
+import { createSafeList, type SafeList } from '../../daily/safeList';
 import { useDayRollover } from '../../daily/useDayRollover';
 import { asyncStorageWaterRepository } from '../data/asyncStorageRepository';
 import type { WaterRepository } from '../data/WaterRepository';
@@ -55,6 +53,10 @@ type WaterState = {
   history: StoredDayTotal[];
   /** Set when persistence failed, so the UI can say so instead of showing a silently empty day. */
   error: string | null;
+  /** The day could not be read. `entries` is empty because it is unknown, not because there are none. */
+  loadFailed: boolean;
+  /** The goal could not be read — not the same as having set none. */
+  goalLoadFailed: boolean;
 };
 
 type Action =
@@ -66,8 +68,10 @@ type Action =
       goal: WaterGoal | null;
       preferences: WaterPreferences;
       history: StoredDayTotal[];
+      loadFailed: boolean;
+      goalLoadFailed: boolean;
+      error: string | null;
     }
-  | { type: 'loadFailed'; message: string }
   | { type: 'setEntries'; entries: WaterEntry[] }
   | { type: 'setGoal'; goal: WaterGoal }
   | { type: 'setPreferences'; preferences: WaterPreferences }
@@ -76,8 +80,7 @@ type Action =
 function reducer(state: WaterState, action: Action): WaterState {
   switch (action.type) {
     case 'loadStarted':
-      // Entries are cleared alongside the date change so a stale day's
-      // entries can never be written under the new day's key mid-flight.
+      // Cleared with the date, so one day is never shown under another's name.
       return { ...state, status: 'loading', logDate: action.logDate, entries: [], history: [], error: null };
     case 'loadFinished':
       return {
@@ -87,14 +90,15 @@ function reducer(state: WaterState, action: Action): WaterState {
         goal: action.goal,
         preferences: action.preferences,
         history: action.history,
-        error: null,
+        loadFailed: action.loadFailed,
+        goalLoadFailed: action.goalLoadFailed,
+        error: action.error,
       };
-    case 'loadFailed':
-      return { ...state, status: 'ready', error: action.message };
+    // Both follow a successful save, so what they set is now known.
     case 'setEntries':
-      return { ...state, entries: action.entries };
+      return { ...state, entries: action.entries, error: null, loadFailed: false };
     case 'setGoal':
-      return { ...state, goal: action.goal };
+      return { ...state, goal: action.goal, error: null, goalLoadFailed: false };
     case 'setPreferences':
       return { ...state, preferences: action.preferences };
     case 'setError':
@@ -106,17 +110,19 @@ export type WaterContextValue = WaterState & {
   /**
    * Resolves `true` when the write reached storage, `false` when it did not.
    *
-   * Never rejects. Callers that only need the state change may ignore it; a
+   * Never rejects. On `false` nothing was changed, on screen or on disk. A
    * caller that signals success to the user — a haptic, an animation, a toast
-   * — must not do so on `false`.
+   * — must not do so on `false`. An entry is stored on its own `logDate`.
    */
   addEntry: (entry: WaterEntry) => Promise<boolean>;
   updateEntry: (id: string, changes: Partial<Omit<WaterEntry, 'id' | 'logDate'>>) => Promise<boolean>;
   removeEntry: (id: string) => Promise<boolean>;
   /** Re-inserts a removed entry in its original position — powers Undo. */
   restoreEntry: (entry: WaterEntry, index: number) => Promise<boolean>;
-  setGoal: (goal: WaterGoal) => Promise<void>;
-  setUnit: (unit: VolumeUnit) => Promise<void>;
+  setGoal: (goal: WaterGoal) => Promise<boolean>;
+  setUnit: (unit: VolumeUnit) => Promise<boolean>;
+  /** Reads the day on screen again — Try again after a failed load. */
+  reload: () => Promise<void>;
   selectDate: (logDate: LogDate) => void;
 };
 
@@ -136,15 +142,24 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
     preferences: DEFAULT_WATER_PREFERENCES,
     history: [],
     error: null,
+    loadFailed: false,
+    goalLoadFailed: false,
   });
 
-  /**
-   * Refs shadow the reducer state so a mutation reads the true current array
-   * even when two fire in the same tick — reducer state would not have
-   * re-rendered yet, and the second write would silently drop the first.
-   * Tapping a quick-add twice quickly is exactly that case.
-   */
-  const entriesRef = useRef<WaterEntry[]>([]);
+  const dayList = useMemo(() => {
+    const days = new Map<LogDate, SafeList<WaterEntry>>();
+    /** One list per day, so nothing can be saved under another day's key. */
+    return (logDate: LogDate): SafeList<WaterEntry> => {
+      const existing = days.get(logDate);
+      if (existing) return existing;
+      const list = createSafeList(
+        () => repository.getEntries(logDate),
+        (next: WaterEntry[]) => repository.saveEntries(logDate, next),
+      );
+      days.set(logDate, list);
+      return list;
+    };
+  }, [repository]);
   const preferencesRef = useRef<WaterPreferences>(DEFAULT_WATER_PREFERENCES);
   const logDateRef = useRef<LogDate>(state.logDate);
   /** False once the user has deliberately navigated to a day other than today. */
@@ -154,33 +169,52 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
     async (logDate: LogDate) => {
       logDateRef.current = logDate;
       dispatch({ type: 'loadStarted', logDate });
-      try {
-        const [entries, goal, preferences, recentDays] = await Promise.all([
-          repository.getEntries(logDate),
-          repository.getGoal(),
-          repository.getPreferences(),
-          // One extra day, because the window ending today includes today —
-          // which is dropped below in favour of the live entry array.
-          repository.getRecentDays(WEEK_DAYS + 1),
-        ]);
-        // A slower load for a date the user has already navigated away from
-        // must not overwrite the newer one.
-        if (logDateRef.current !== logDate) return;
-        const resolved = preferences ?? DEFAULT_WATER_PREFERENCES;
-        const history = recentDays
-          .filter((day) => day.logDate !== logDate)
-          .map((day) => ({ logDate: day.logDate, totalMl: totalMl(day.entries) }));
-        entriesRef.current = entries;
-        preferencesRef.current = resolved;
-        dispatch({ type: 'loadFinished', logDate, entries, goal, preferences: resolved, history });
-      } catch {
-        if (logDateRef.current !== logDate) return;
-        entriesRef.current = [];
-        dispatch({ type: 'loadFailed', message: "We couldn't load your water log." });
-      }
+      const day = dayList(logDate);
+      let historyMissing = false;
+      const [log, goal, stored, recent] = await Promise.allSettled([
+        day.load(),
+        repository.getGoal(),
+        repository.getPreferences(),
+        // One extra day, because the window ending today includes today —
+        // which is dropped below in favour of the live entry array.
+        repository.getRecentDays(WEEK_DAYS + 1, (unreadable) => {
+          if (unreadable !== logDate) historyMissing = true;
+        }),
+      ]);
+      // A slower load for a date the user has already navigated away from
+      // must not overwrite the newer one.
+      if (logDateRef.current !== logDate) return;
+
+      if (stored.status === 'fulfilled' && stored.value) preferencesRef.current = stored.value;
+      const entries = day.peek();
+      const loadFailed = log.status === 'rejected' && entries === null;
+      const goalLoadFailed = goal.status === 'rejected';
+      dispatch({
+        type: 'loadFinished',
+        logDate,
+        entries: entries ?? [],
+        goal: goal.status === 'fulfilled' ? goal.value : null,
+        preferences: preferencesRef.current,
+        history:
+          recent.status === 'fulfilled'
+            ? recent.value
+                .filter((past) => past.logDate !== logDate)
+                .map((past) => ({ logDate: past.logDate, totalMl: totalMl(past.entries) }))
+            : [],
+        loadFailed,
+        goalLoadFailed,
+        error: loadFailed
+          ? "We couldn't load your water log."
+          : goalLoadFailed
+            ? "We couldn't load your water goal."
+            : historyMissing || recent.status === 'rejected'
+              ? "Some earlier days couldn't be loaded."
+              : null,
+      });
     },
-    [repository],
+    [repository, dayList],
   );
+  const reload = useCallback(() => load(logDateRef.current), [load]);
 
   useEffect(() => {
     void load(todayLogDate());
@@ -197,66 +231,64 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
     onRollover: handleRollover,
   });
 
-  /**
-   * Writes the day and reports whether it reached storage.
-   *
-   * **The boolean is the only change here** (Sprint 5 slice 5.2), and it exists
-   * for one reason: a caller has to be able to tell a successful log from a
-   * failed one *at the moment it happens*. The redesigned Water screen fires a
-   * confirmation haptic and animates the vessel on a successful log, and both
-   * of those would be lies after a failed write. Reading `error` from state
-   * cannot answer it — the value in a caller's closure predates this dispatch.
-   *
-   * Everything else is unchanged. The optimistic state still stands after a
-   * failure, because reverting would throw away what the user just did, and
-   * the error message is still what tells them it is not saved.
-   */
-  const commit = useCallback(
-    async (next: WaterEntry[]): Promise<boolean> => {
-      const logDate = logDateRef.current;
-      entriesRef.current = next;
-      dispatch({ type: 'setEntries', entries: next });
+  const changeDay = useCallback(
+    async (logDate: LogDate, change: (current: WaterEntry[]) => WaterEntry[] | null): Promise<boolean> => {
       try {
-        await repository.saveEntries(logDate, next);
-        dispatch({ type: 'setError', message: null });
+        const next = await dayList(logDate).update(change);
+        if (next === null) return false;
+        if (logDateRef.current === logDate) dispatch({ type: 'setEntries', entries: next });
         return true;
       } catch {
-        dispatch({ type: 'setError', message: "We couldn't save that. Your water log may not persist." });
+        dispatch({ type: 'setError', message: "We couldn't save that. Nothing was changed." });
         return false;
       }
     },
-    [repository],
+    [dayList],
   );
 
-  const addEntry = useCallback((entry: WaterEntry) => commit([...entriesRef.current, entry]), [commit]);
+  const addEntry = useCallback(
+    (entry: WaterEntry) => changeDay(entry.logDate, (current) => [...current, entry]),
+    [changeDay],
+  );
 
   const updateEntry = useCallback(
     (id: string, changes: Partial<Omit<WaterEntry, 'id' | 'logDate'>>) =>
-      commit(entriesRef.current.map((entry) => (entry.id === id ? { ...entry, ...changes } : entry))),
-    [commit],
+      changeDay(logDateRef.current, (current) =>
+        current.some((entry) => entry.id === id)
+          ? current.map((entry) => (entry.id === id ? { ...entry, ...changes } : entry))
+          : null,
+      ),
+    [changeDay],
   );
 
   const removeEntry = useCallback(
-    (id: string) => commit(entriesRef.current.filter((entry) => entry.id !== id)),
-    [commit],
+    (id: string) =>
+      changeDay(logDateRef.current, (current) =>
+        current.some((entry) => entry.id === id) ? current.filter((entry) => entry.id !== id) : null,
+      ),
+    [changeDay],
   );
 
   const restoreEntry = useCallback(
-    (entry: WaterEntry, index: number) => {
-      const next = [...entriesRef.current];
-      next.splice(Math.min(Math.max(index, 0), next.length), 0, entry);
-      return commit(next);
-    },
-    [commit],
+    (entry: WaterEntry, index: number) =>
+      changeDay(entry.logDate, (current) => {
+        if (current.some((existing) => existing.id === entry.id)) return null;
+        const next = [...current];
+        next.splice(Math.min(Math.max(index, 0), next.length), 0, entry);
+        return next;
+      }),
+    [changeDay],
   );
 
   const setGoal = useCallback(
     async (goal: WaterGoal) => {
-      dispatch({ type: 'setGoal', goal });
       try {
         await repository.saveGoal(goal);
+        dispatch({ type: 'setGoal', goal });
+        return true;
       } catch {
         dispatch({ type: 'setError', message: "We couldn't save your water goal." });
+        return false;
       }
     },
     [repository],
@@ -268,12 +300,14 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
       // amount and unit it was logged with, so switching to millilitres
       // never rewrites a drink the user recorded in ounces.
       const next: WaterPreferences = { ...preferencesRef.current, unit };
-      preferencesRef.current = next;
-      dispatch({ type: 'setPreferences', preferences: next });
       try {
         await repository.savePreferences(next);
+        preferencesRef.current = next;
+        dispatch({ type: 'setPreferences', preferences: next });
+        return true;
       } catch {
         dispatch({ type: 'setError', message: "We couldn't save your unit preference." });
+        return false;
       }
     },
     [repository],
@@ -288,8 +322,8 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
   );
 
   const value = useMemo<WaterContextValue>(
-    () => ({ ...state, addEntry, updateEntry, removeEntry, restoreEntry, setGoal, setUnit, selectDate }),
-    [state, addEntry, updateEntry, removeEntry, restoreEntry, setGoal, setUnit, selectDate],
+    () => ({ ...state, addEntry, updateEntry, removeEntry, restoreEntry, setGoal, setUnit, reload, selectDate }),
+    [state, addEntry, updateEntry, removeEntry, restoreEntry, setGoal, setUnit, reload, selectDate],
   );
 
   return <WaterContext.Provider value={value}>{children}</WaterContext.Provider>;

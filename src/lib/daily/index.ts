@@ -39,7 +39,21 @@ export { NAMESPACE, dayKey, dayKeyPrefix, singletonKey, type StorageDomain } fro
 
 export { isFiniteNumber, isNonEmptyString, isPositiveNumber, isRecord } from './guards';
 
-export { allKeys, readJson, removeKey, writeJson } from './storage';
+export {
+  UnreadableDataError,
+  allKeys,
+  readJson,
+  readPreference,
+  readRecords,
+  removeKey,
+  saveRecords,
+  sortUniqueWith,
+  sortWith,
+  writeJson,
+  type RecordSorter,
+} from './storage';
+
+export { createSafeList, type SafeList } from './safeList';
 
 export {
   createDayKeyedStore,

@@ -33,7 +33,7 @@ import { useTheme } from '../../../theme/ThemeProvider';
  * a single segmented control would be a settings panel, which this is not.
  */
 export default function WaterGoalScreen() {
-  const { goal, preferences, setGoal, setUnit } = useWater();
+  const { goal, preferences, setGoal, setUnit, goalLoadFailed } = useWater();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
 
@@ -83,7 +83,11 @@ export default function WaterGoalScreen() {
     if (parsed === null || saving) return;
     setSaving(true);
 
-    await setGoal(createWaterGoal(parsed, unit));
+    if (!(await setGoal(createWaterGoal(parsed, unit)))) {
+      setSaving(false);
+      showToast({ message: "We couldn't save your goal. Try again." });
+      return;
+    }
     // Saving here — and only here — moves the display preference, because
     // choosing the unit was an explicit act on this screen.
     if (unit !== preferences.unit) await setUnit(unit);
@@ -102,6 +106,12 @@ export default function WaterGoalScreen() {
         Used for your goal and for totals across Water. Entries you've already logged keep the unit you
         entered them in.
       </Text>
+
+      {goalLoadFailed ? (
+        <Text style={[styles.note, { color: surfaces.textSecondary }]}>
+          We couldn't load your saved goal. Saving a new one replaces it.
+        </Text>
+      ) : null}
 
       <SectionHeader title="Your daily goal" />
       <NumericField

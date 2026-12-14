@@ -6,6 +6,7 @@ export { DailyProgressCard } from './DailyProgressCard';
 export { EmptyState } from './EmptyState';
 export { GlassSurface } from './GlassSurface';
 export { IconBadge } from './IconBadge';
+export { LoadFailure, MissingRecord } from './LoadFailure';
 export { ListRow } from './ListRow';
 export { PressableScale } from './PressableScale';
 export { ProgressBar } from './ProgressBar';

@@ -34,6 +34,7 @@ import {
   useState,
   type PropsWithChildren,
 } from 'react';
+import { createSafeList } from '../../daily/safeList';
 import { useJourneys } from '../state/JourneyProvider';
 import { documentPhotoFileStore, type PhotoFileStore } from './fileStore';
 import { isValidPhotoTime, newProgressPhoto, photoExtension, photosForJourney, type ProgressPhoto } from './model';
@@ -54,6 +55,9 @@ export type PhotosContextValue = {
   /** Renderable URI for a stored photo. */
   uriFor: (photo: ProgressPhoto) => string;
   error: string | null;
+  /** The photo records could not be read. Not the same as having no photos. */
+  loadFailed: boolean;
+  reload: () => Promise<void>;
   addPhoto: (input: AddPhotoInput) => Promise<ProgressPhoto | null>;
   /** Re-dates one photo. Its Journey never changes. */
   updateTakenAt: (id: string, takenAt: Date) => Promise<boolean>;
@@ -72,35 +76,44 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
   const [status, setStatus] = useState<'loading' | 'ready'>('loading');
   const [photos, setPhotos] = useState<ProgressPhoto[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const photosRef = useRef<ProgressPhoto[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const list = useMemo(() => createSafeList(repository.getPhotos, repository.savePhotos), [repository]);
+  const mounted = useRef(true);
   const journeysRef = useRef(journeys.journeys);
   journeysRef.current = journeys.journeys;
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const stored = await repository.getPhotos();
-        if (cancelled) return;
-        photosRef.current = stored;
-        setPhotos(stored);
-      } catch {
-        if (!cancelled) setError("We couldn't load your progress photos.");
-      } finally {
-        if (!cancelled) setStatus('ready');
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [repository]);
+  const reload = useCallback(async () => {
+    setStatus('loading');
+    try {
+      await list.load();
+      if (!mounted.current) return;
+      setPhotos(list.peek() ?? []);
+      setLoadFailed(false);
+      setError(null);
+    } catch {
+      if (!mounted.current) return;
+      setLoadFailed(true);
+      setError("We couldn't load your progress photos.");
+    } finally {
+      if (mounted.current) setStatus('ready');
+    }
+  }, [list]);
 
-  const save = useCallback(
-    async (next: ProgressPhoto[]) => {
+  useEffect(() => {
+    mounted.current = true;
+    void reload();
+    return () => {
+      mounted.current = false;
+    };
+  }, [reload]);
+
+  const commit = useCallback(
+    async (change: (current: ProgressPhoto[]) => ProgressPhoto[] | null) => {
       try {
-        await repository.savePhotos(next);
-        photosRef.current = next;
+        const next = await list.update(change);
+        if (next === null) return false;
         setPhotos(next);
+        setLoadFailed(false);
         setError(null);
         return true;
       } catch {
@@ -108,7 +121,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
         return false;
       }
     },
-    [repository],
+    [list],
   );
 
   const activeJourney = (id: string) =>
@@ -118,6 +131,13 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
     async ({ journeyId, sourceUri, mimeType, takenAt }: AddPhotoInput) => {
       const journey = activeJourney(journeyId);
       if (!journey || !isValidPhotoTime(takenAt, journey)) return null;
+      try {
+        // Nothing is copied until the records it belongs with are known.
+        await list.current();
+      } catch {
+        setError("We couldn't load your progress photos.");
+        return null;
+      }
       const photo = newProgressPhoto({ journeyId, takenAt, extension: photoExtension(sourceUri, mimeType) });
       try {
         await files.copyIn(sourceUri, photo.file);
@@ -125,7 +145,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
         setError("We couldn't save that photo.");
         return null;
       }
-      if (!(await save([...photosRef.current, photo]))) {
+      if (!(await commit((current) => [...current, photo]))) {
         try {
           await files.remove(photo.file);
         } catch {
@@ -135,25 +155,31 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
       }
       return photo;
     },
-    [files, save],
+    [files, list, commit],
   );
 
   const updateTakenAt = useCallback(
     async (id: string, takenAt: Date) => {
-      const photo = photosRef.current.find((candidate) => candidate.id === id);
-      if (!photo) return false;
-      const journey = activeJourney(photo.journeyId);
-      if (!journey || !isValidPhotoTime(takenAt, journey)) return false;
-      return save(photosRef.current.map((candidate) => (candidate.id === id ? { ...candidate, takenAt: takenAt.toISOString() } : candidate)));
+      const isTarget = (candidate: ProgressPhoto) => candidate.id === id;
+      return commit((current) => {
+        const photo = current.find(isTarget);
+        const journey = photo && activeJourney(photo.journeyId);
+        if (!journey || !isValidPhotoTime(takenAt, journey)) return null;
+        return current.map((candidate) => (isTarget(candidate) ? { ...candidate, takenAt: takenAt.toISOString() } : candidate));
+      });
     },
-    [save],
+    [commit],
   );
 
   const removePhoto = useCallback(
     async (id: string) => {
-      const photo = photosRef.current.find((candidate) => candidate.id === id);
-      if (!photo || !activeJourney(photo.journeyId)) return false;
-      if (!(await save(photosRef.current.filter((candidate) => candidate.id !== id)))) return false;
+      let photo: ProgressPhoto | undefined;
+      const removed = await commit((current) => {
+        photo = current.find((candidate) => candidate.id === id);
+        if (!photo || !activeJourney(photo.journeyId)) return null;
+        return current.filter((candidate) => candidate.id !== id);
+      });
+      if (!removed || !photo) return false;
       try {
         await files.remove(photo.file);
       } catch {
@@ -161,7 +187,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
       }
       return true;
     },
-    [files, save],
+    [files, commit],
   );
 
   const value = useMemo<PhotosContextValue>(
@@ -170,11 +196,13 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
       photosFor: (journeyId: string) => photosForJourney(photos, journeyId),
       uriFor: (photo: ProgressPhoto) => files.uriFor(photo.file),
       error,
+      loadFailed,
+      reload,
       addPhoto,
       updateTakenAt,
       removePhoto,
     }),
-    [status, photos, files, error, addPhoto, updateTakenAt, removePhoto],
+    [status, photos, files, error, loadFailed, reload, addPhoto, updateTakenAt, removePhoto],
   );
 
   return <PhotosContext.Provider value={value}>{children}</PhotosContext.Provider>;

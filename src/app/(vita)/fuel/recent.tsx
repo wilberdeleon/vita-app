@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
-import { EmptyState, Screen, ScreenHeader } from '../../../components/ui';
+import { EmptyState, LoadFailure, Screen, ScreenHeader } from '../../../components/ui';
 import { FoodListRow } from '../../../features/fuel/components/FoodListRow';
 import { MealContext } from '../../../features/fuel/components/MealContext';
 import { parseMealSlot, useRecentFoods } from '../../../lib/nutrition';
@@ -20,7 +20,7 @@ import { palette, spacing } from '../../../theme/tokens';
 export default function RecentFoods() {
   const params = useLocalSearchParams<{ meal?: string }>();
   const meal = parseMealSlot(params.meal);
-  const { recents, isLoading } = useRecentFoods();
+  const { recents, isLoading, loadFailed, reload } = useRecentFoods();
 
   return (
     <Screen>
@@ -42,6 +42,8 @@ export default function RecentFoods() {
             />
           ))}
         </View>
+      ) : loadFailed ? (
+        <LoadFailure title="Your recent foods couldn't be loaded" onRetry={reload} />
       ) : (
         <EmptyState
           icon="time-outline"

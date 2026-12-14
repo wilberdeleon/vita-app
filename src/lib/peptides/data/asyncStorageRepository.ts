@@ -3,7 +3,7 @@
  *
  * Everything read back is validated first, on the principle the nutrition and
  * water repositories established: persisted JSON is only as trustworthy as the
- * last write, and a malformed record is **dropped rather than repaired**.
+ * last write, and a malformed record is left out rather than repaired.
  *
  * That matters more here than anywhere else in the app. A corrupted vial
  * amount or a mangled unit feeds the dose calculator in slice 3.6, where a
@@ -12,14 +12,14 @@
  * a record that fails any check is discarded whole rather than partially
  * rescued.
  *
- * Reading never writes. Corrupt records stay on disk untouched until the
- * collection is saved again for a real reason.
+ * Reading never writes, and a left-out record stays on disk when its
+ * collection is saved.
  */
 
 import { createDayKeyedStore } from '../../daily/dayStore';
 import { isValidLogDate } from '../../daily/dates';
 import { isNonEmptyString, isPositiveNumber, isRecord } from '../../daily/guards';
-import { readJson, removeKey, writeJson } from '../../daily/storage';
+import { readRecords, saveRecords, sortWith } from '../../daily/storage';
 import { parseLogEntry } from '../model/logs';
 import {
   isRoutineState,
@@ -184,27 +184,8 @@ function parseSetup(value: unknown): PeptideSetup | null {
 
 /* ── implementation ─────────────────────────────────────────────────── */
 
-async function readCollection<T>(key: string, parse: (value: unknown) => T | null): Promise<T[]> {
-  const parsed = await readJson(key);
-  if (!Array.isArray(parsed)) return [];
-
-  const records: T[] = [];
-  for (const candidate of parsed) {
-    const record = parse(candidate);
-    if (record !== null) records.push(record);
-  }
-  return records;
-}
-
-async function writeCollection(key: string, records: readonly unknown[]): Promise<void> {
-  // An empty collection is removed rather than stored as `[]`, matching the
-  // rest of VITA's stores, so clearing leaves no residue.
-  if (records.length === 0) {
-    await removeKey(key);
-    return;
-  }
-  await writeJson(key, records);
-}
+const sortSetups = sortWith(parseSetup);
+const sortDefinitions = sortWith(parseCustomDefinition);
 
 /**
  * Administrations, day-partitioned on the shared store.
@@ -229,19 +210,19 @@ const routineStatusStore = createDayKeyedStore(ROUTINE_STATUS_DOMAIN, parseRouti
 
 export const asyncStoragePeptideRepository: PeptideRepository = {
   getSetups() {
-    return readCollection(PeptideKeys.setups, parseSetup);
+    return readRecords(PeptideKeys.setups, sortSetups);
   },
 
   saveSetups(setups) {
-    return writeCollection(PeptideKeys.setups, setups);
+    return saveRecords(PeptideKeys.setups, setups, sortSetups);
   },
 
   getCustomDefinitions() {
-    return readCollection(PeptideKeys.customDefinitions, parseCustomDefinition);
+    return readRecords(PeptideKeys.customDefinitions, sortDefinitions);
   },
 
   saveCustomDefinitions(definitions) {
-    return writeCollection(PeptideKeys.customDefinitions, definitions);
+    return saveRecords(PeptideKeys.customDefinitions, definitions, sortDefinitions);
   },
 
   getLogs(logDate) {
@@ -252,8 +233,8 @@ export const asyncStoragePeptideRepository: PeptideRepository = {
     return logStore.saveDay(logDate, entries);
   },
 
-  async getRecentLogs(maxDays) {
-    const days = await logStore.getRecentDays(maxDays);
+  async getRecentLogs(maxDays, onUnreadable) {
+    const days = await logStore.getRecentDays(maxDays, onUnreadable);
     return days.flatMap((day) => day.records);
   },
 
@@ -265,8 +246,8 @@ export const asyncStoragePeptideRepository: PeptideRepository = {
     return routineStatusStore.saveDay(logDate, statuses);
   },
 
-  async getRecentRoutineStatuses(maxDays) {
-    const days = await routineStatusStore.getRecentDays(maxDays);
+  async getRecentRoutineStatuses(maxDays, onUnreadable) {
+    const days = await routineStatusStore.getRecentDays(maxDays, onUnreadable);
     return days.flatMap((day) => day.records);
   },
 

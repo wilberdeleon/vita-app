@@ -6,11 +6,12 @@
  * build, or data from an older entry shape would otherwise surface as
  * `NaN` calories propagating silently into the day's totals. A malformed
  * record is dropped rather than repaired, because a guessed value in a food
- * log is worse than a missing one.
+ * log is worse than a missing one. Left-out records stay on disk.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isValidLogDate, type LogDate } from '../../daily/dates';
+import { UnreadableDataError, readJson, readRecords, saveRecords, sortWith } from '../../daily/storage';
 import { canPersistDefinition, type FavoriteFood } from '../model/favorites';
 import {
   MEAL_SLOTS,
@@ -234,45 +235,25 @@ function parseTargets(value: unknown): NutritionTargets | null {
 
 /* ── storage helpers ────────────────────────────────────────────────── */
 
-async function readJson(key: string): Promise<unknown> {
-  const raw = await AsyncStorage.getItem(key);
-  if (raw === null) return null;
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    // Unparseable JSON means a torn or corrupted write. Treated as absent —
-    // the alternative is throwing on app launch and blocking the whole log.
-    return null;
-  }
-}
+const sortFoodDay = (logDate: LogDate) =>
+  sortWith((value) => {
+    const entry = parseEntry(value);
+    // An entry whose logDate contradicts its key belongs to another day;
+    // counting it here would double-count it once that day is opened.
+    return entry?.logDate === logDate ? entry : null;
+  });
+const sortCustomFoods = sortWith((value) => parseCustomFoodShape(value, 'vita-custom'));
+const sortFavorites = sortWith(parseFavorite);
 
 /* ── implementation ─────────────────────────────────────────────────── */
 
 export const asyncStorageNutritionRepository: NutritionRepository = {
-  async getEntries(logDate: LogDate): Promise<FoodEntry[]> {
-    const parsed = await readJson(StorageKeys.foodLog(logDate));
-    if (!Array.isArray(parsed)) return [];
-
-    const entries: FoodEntry[] = [];
-    for (const candidate of parsed) {
-      const entry = parseEntry(candidate);
-      // A stored entry whose logDate contradicts its key belongs to another
-      // day; keeping it here would double-count it once that day is opened.
-      if (entry && entry.logDate === logDate) entries.push(entry);
-    }
-    return entries;
+  getEntries(logDate) {
+    return readRecords(StorageKeys.foodLog(logDate), sortFoodDay(logDate));
   },
 
-  async saveEntries(logDate: LogDate, entries: FoodEntry[]): Promise<void> {
-    const key = StorageKeys.foodLog(logDate);
-    if (entries.length === 0) {
-      // Empty days are removed rather than stored as `[]`, so clearing a day
-      // leaves no residue and a future history view can treat key presence
-      // as "this day has something in it".
-      await AsyncStorage.removeItem(key);
-      return;
-    }
-    await AsyncStorage.setItem(key, JSON.stringify(entries));
+  saveEntries(logDate, entries) {
+    return saveRecords(StorageKeys.foodLog(logDate), entries, sortFoodDay(logDate));
   },
 
   async getTargets(): Promise<NutritionTargets | null> {
@@ -289,16 +270,8 @@ export const asyncStorageNutritionRepository: NutritionRepository = {
     await AsyncStorage.setItem(StorageKeys.targets, JSON.stringify(targets));
   },
 
-  async getCustomFoods(): Promise<VitaFood[]> {
-    const parsed = await readJson(StorageKeys.myFoods);
-    if (!Array.isArray(parsed)) return [];
-
-    const foods: VitaFood[] = [];
-    for (const candidate of parsed) {
-      const food = parseCustomFoodShape(candidate, 'vita-custom');
-      if (food) foods.push(food);
-    }
-    return foods;
+  getCustomFoods() {
+    return readRecords(StorageKeys.myFoods, sortCustomFoods);
   },
 
   /**
@@ -306,7 +279,8 @@ export const asyncStorageNutritionRepository: NutritionRepository = {
    *
    * Keys are enumerated and sorted rather than walking backwards from today
    * date by date: gaps are normal (a user doesn't log every day), and
-   * scanning dates would read nothing on every skipped one.
+   * scanning dates would read nothing on every skipped one. A day that cannot
+   * be read is skipped: this only feeds suggestions.
    */
   async getRecentEntries(maxDays: number): Promise<FoodEntry[]> {
     const keys = await AsyncStorage.getAllKeys();
@@ -317,38 +291,29 @@ export const asyncStorageNutritionRepository: NutritionRepository = {
       .sort((a, b) => b.localeCompare(a))
       .slice(0, maxDays);
 
-    const days = await Promise.all(logDates.map((logDate) => this.getEntries(logDate)));
+    const days = await Promise.all(
+      logDates.map((logDate) =>
+        this.getEntries(logDate).catch((error: unknown) => {
+          if (error instanceof UnreadableDataError) return [];
+          throw error;
+        }),
+      ),
+    );
 
     return days
       .flat()
       .sort((a, b) => b.loggedAt.localeCompare(a.loggedAt));
   },
 
-  async getFavorites(): Promise<FavoriteFood[]> {
-    const parsed = await readJson(StorageKeys.favorites);
-    if (!Array.isArray(parsed)) return [];
-
-    const favorites: FavoriteFood[] = [];
-    for (const candidate of parsed) {
-      const favorite = parseFavorite(candidate);
-      if (favorite) favorites.push(favorite);
-    }
-    return favorites;
+  getFavorites() {
+    return readRecords(StorageKeys.favorites, sortFavorites);
   },
 
-  async saveFavorites(favorites: FavoriteFood[]): Promise<void> {
-    if (favorites.length === 0) {
-      await AsyncStorage.removeItem(StorageKeys.favorites);
-      return;
-    }
-    await AsyncStorage.setItem(StorageKeys.favorites, JSON.stringify(favorites));
+  saveFavorites(favorites) {
+    return saveRecords(StorageKeys.favorites, favorites, sortFavorites);
   },
 
-  async saveCustomFoods(foods: VitaFood[]): Promise<void> {
-    if (foods.length === 0) {
-      await AsyncStorage.removeItem(StorageKeys.myFoods);
-      return;
-    }
-    await AsyncStorage.setItem(StorageKeys.myFoods, JSON.stringify(foods));
+  saveCustomFoods(foods) {
+    return saveRecords(StorageKeys.myFoods, foods, sortCustomFoods);
   },
 };

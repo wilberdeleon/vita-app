@@ -115,10 +115,9 @@ describe('logging a day', () => {
     expect(await repository.getEntries('2026-09-01')).toEqual([]);
   });
 
-  it('treats a corrupted day as absent rather than throwing', async () => {
-    // A torn write must not block the whole log on launch.
+  it('refuses to read a corrupted day as an empty one', async () => {
     await AsyncStorage.setItem(StorageKeys.foodLog('2026-09-01'), '{not json');
-    expect(await repository.getEntries('2026-09-01')).toEqual([]);
+    await expect(repository.getEntries('2026-09-01')).rejects.toThrow('Stored data could not be read');
   });
 
   it('writes under the versioned key the rest of the app agrees on', async () => {
@@ -255,9 +254,9 @@ describe('goals in storage', () => {
     expect(StorageKeys.targets).toBe('vita:v1:targets');
   });
 
-  it('treats a corrupted record as no goals rather than throwing', async () => {
+  it('does not report unreadable goals as no goals', async () => {
     await AsyncStorage.setItem(StorageKeys.targets, '{not json');
-    expect(await repository.getTargets()).toBeNull();
+    await expect(repository.getTargets()).rejects.toThrow('Stored data could not be read');
   });
 });
 

@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { EmptyState, Screen, ScreenHeader } from '../../../../../components/ui';
+import { EmptyState, MissingRecord, Screen, ScreenHeader } from '../../../../../components/ui';
 import { LogRow } from '../../../../../features/peptides/components/LogRow';
 import { formatLogDateLong, type LogDate } from '../../../../../lib/daily';
 import { usePeptideContext, useResolvedSetup, type PeptideLogEntry } from '../../../../../lib/peptides';
@@ -24,7 +24,7 @@ export default function PeptideHistory() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const setupId = decodeURIComponent(id ?? '');
 
-  const { logsForSetup } = usePeptideContext();
+  const { logsForSetup, error, status, loadFailed, reload } = usePeptideContext();
   const resolved = useResolvedSetup(setupId);
   const { surfaces } = useTheme();
 
@@ -45,10 +45,12 @@ export default function PeptideHistory() {
     return (
       <Screen>
         <ScreenHeader title="History" back />
-        <EmptyState
-          icon="help-circle-outline"
+        <MissingRecord
+          isLoading={status === 'loading'}
+          loadFailed={loadFailed}
           title="This setup is no longer available"
           body="It may have been removed already."
+          onRetry={() => void reload()}
         />
       </Screen>
     );
@@ -59,6 +61,7 @@ export default function PeptideHistory() {
       <ScreenHeader title="History" back />
       <Text style={[styles.name, { color: surfaces.text }]}>{resolved.name}</Text>
 
+      {error ? <Text style={{ color: surfaces.textSecondary }}>{error}</Text> : null}
       {days.length === 0 ? (
         <EmptyState
           icon="time-outline"

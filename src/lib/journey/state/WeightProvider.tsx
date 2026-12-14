@@ -1,10 +1,10 @@
 /**
  * Journey / Weight state — the one place weight entries change.
  *
- * Mirrors `WaterProvider`: refs shadow state so two mutations in one tick
- * cannot drop each other, writes are optimistic, and every mutation resolves
- * a boolean that is `true` only when the write reached storage — a caller
- * must never confirm a weigh-in that was not saved.
+ * Every change goes through a `SafeList`, so state only ever shows what is
+ * stored, and every mutation resolves a boolean that is `true` only when the
+ * write reached storage — a caller must never confirm a weigh-in that was not
+ * saved.
  *
  * Mounted at the root with `JourneyProvider` (6.5): the Journey tab, the
  * start flow and the Journey summary route all read the same history.
@@ -31,6 +31,7 @@ import {
   useState,
   type PropsWithChildren,
 } from 'react';
+import { createSafeList } from '../../daily/safeList';
 import { asyncStorageWeightRepository } from '../data/asyncStorageRepository';
 import type { WeightRepository } from '../data/WeightRepository';
 import {
@@ -53,9 +54,13 @@ export type WeightState = {
   current: WeightEntry | null;
   unit: WeightUnit;
   error: string | null;
+  /** The history could not be read. `entries` is empty because it is unknown, not because there is none. */
+  loadFailed: boolean;
 };
 
 export type WeightContextValue = WeightState & {
+  /** Reads the history again — Try again after `loadFailed`. */
+  reload: () => Promise<void>;
   /** Always a new record — never replaces a same-day entry. `journeyId` owns it (6.5). */
   addEntry: (weight: number, unit: WeightUnit, loggedAt?: Date, journeyId?: string) => Promise<boolean>;
   /** `false`, with nothing written, when no entry has this id. */
@@ -90,8 +95,13 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
   const [entries, setEntries] = useState<WeightEntry[]>([]);
   const [preferences, setPreferences] = useState<WeightPreferences>(DEFAULT_WEIGHT_PREFERENCES);
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
 
-  const entriesRef = useRef<WeightEntry[]>([]);
+  const list = useMemo(
+    () => createSafeList(repository.getEntries, repository.saveEntries),
+    [repository],
+  );
+  const mounted = useRef(true);
   const startsRef = useRef<JourneyStartLookup>(NO_STARTS);
   const setJourneyStarts = useCallback((lookup: JourneyStartLookup) => {
     startsRef.current = lookup;
@@ -102,58 +112,53 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
     const start = startsRef.current(entry.journeyId);
     return start === null || isWithinJourneyStart(entry.loggedAt, start);
   }, []);
-  /**
-   * Resolves when the stored history has been read. Every mutation awaits it:
-   * an add fired before the load finished would otherwise save a one-entry
-   * list over the user's whole history.
-   */
-  const loaded = useRef<{ promise: Promise<void>; resolve: () => void } | null>(null);
-  if (loaded.current === null) {
-    let resolve = () => {};
-    const promise = new Promise<void>((done) => {
-      resolve = done;
-    });
-    loaded.current = { promise, resolve };
-  }
+  const reload = useCallback(async () => {
+    setStatus('loading');
+    try {
+      await list.load();
+      if (!mounted.current) return;
+      setEntries(list.peek() ?? []);
+      setLoadFailed(false);
+      setError(null);
+    } catch {
+      if (!mounted.current) return;
+      setLoadFailed(true);
+      setError("We couldn't load your weight history.");
+    } finally {
+      if (mounted.current) setStatus('ready');
+    }
+  }, [list]);
 
   useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const [stored, prefs] = await Promise.all([repository.getEntries(), repository.getPreferences()]);
-        if (cancelled) return;
-        entriesRef.current = stored;
-        setEntries(stored);
-        setPreferences(prefs ?? DEFAULT_WEIGHT_PREFERENCES);
-      } catch {
-        if (!cancelled) setError("We couldn't load your weight history.");
-      } finally {
-        if (!cancelled) setStatus('ready');
-        loaded.current?.resolve();
-      }
-    })();
+    mounted.current = true;
+    void reload();
+    // Only a display unit: if it cannot be read, the default does.
+    repository.getPreferences().then(
+      (stored) => {
+        if (mounted.current && stored) setPreferences(stored);
+      },
+      () => undefined,
+    );
     return () => {
-      cancelled = true;
+      mounted.current = false;
     };
-  }, [repository]);
+  }, [reload, repository]);
 
   const commit = useCallback(
     async (mutate: (current: WeightEntry[]) => WeightEntry[] | null): Promise<boolean> => {
-      await loaded.current?.promise;
-      const next = mutate(entriesRef.current);
-      if (next === null) return false;
-      entriesRef.current = next;
-      setEntries(next);
       try {
-        await repository.saveEntries(next);
+        const next = await list.update(mutate);
+        if (next === null) return false;
+        setEntries(next);
+        setLoadFailed(false);
         setError(null);
         return true;
       } catch {
-        setError("We couldn't save that. Your weight history may not persist.");
+        setError("We couldn't save that. Nothing was changed.");
         return false;
       }
     },
-    [repository],
+    [list],
   );
 
   const addEntry = useCallback(
@@ -192,9 +197,9 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
   const setUnit = useCallback(
     async (unit: WeightUnit) => {
       const next: WeightPreferences = { unit };
-      setPreferences(next);
       try {
         await repository.savePreferences(next);
+        setPreferences(next);
         return true;
       } catch {
         setError("We couldn't save your unit preference.");
@@ -211,6 +216,8 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
       current: latestEntry(entries),
       unit: preferences.unit,
       error,
+      loadFailed,
+      reload,
       addEntry,
       updateEntry,
       removeEntry,
@@ -218,7 +225,7 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
       setUnit,
       setJourneyStarts,
     }),
-    [status, entries, preferences.unit, error, addEntry, updateEntry, removeEntry, restoreEntry, setUnit, setJourneyStarts],
+    [status, entries, preferences.unit, error, loadFailed, reload, addEntry, updateEntry, removeEntry, restoreEntry, setUnit, setJourneyStarts],
   );
 
   return <WeightContext.Provider value={value}>{children}</WeightContext.Provider>;

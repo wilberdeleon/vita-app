@@ -2,7 +2,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
-import { EmptyState, PressableScale, Screen, ScreenHeader, useToast } from '../../../../components/ui';
+import {
+  MissingRecord,
+  PressableScale,
+  Screen,
+  ScreenHeader,
+  useToast,
+} from '../../../../components/ui';
 import { Disclosure } from '../../../../features/peptides/components/Disclosure';
 import { RecentActivity } from '../../../../features/peptides/components/RecentActivity';
 import { RoutineDaySheet } from '../../../../features/peptides/components/RoutineDaySheet';
@@ -29,6 +35,8 @@ import {
 } from '../../../../lib/peptides';
 import { palette, spacing, typography } from '../../../../theme/tokens';
 import { useTheme } from '../../../../theme/ThemeProvider';
+
+const NOT_CHANGED = "We couldn't save that. Nothing was changed.";
 
 /**
  * One routine — what happened today, what it looks like, and what comes next.
@@ -79,6 +87,9 @@ export default function RoutineDetail() {
     routineStatusFor,
     setRoutineState,
     removeRoutine,
+    status: loadStatus,
+    loadFailed,
+    reload,
   } = usePeptideContext();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
@@ -133,10 +144,12 @@ export default function RoutineDetail() {
     return (
       <Screen>
         <ScreenHeader title="Routine" back />
-        <EmptyState
-          icon="help-circle-outline"
+        <MissingRecord
+          isLoading={loadStatus === 'loading'}
+          loadFailed={loadFailed}
           title="This routine is no longer available"
           body="It may have been removed already."
+          onRetry={() => void reload()}
         />
       </Screen>
     );
@@ -165,7 +178,10 @@ export default function RoutineDetail() {
 
   const change = async () => {
     const removed = await clearRoutineDay(setup.id, today);
-    if (!removed) return;
+    if (!removed) {
+      showToast({ message: NOT_CHANGED });
+      return;
+    }
     showToast({
       message: "Today's status cleared",
       actionLabel: 'Undo',
@@ -190,7 +206,10 @@ export default function RoutineDetail() {
           text: 'Remove',
           style: 'destructive',
           onPress: async () => {
-            await removeRoutine(setup.id);
+            if (!(await removeRoutine(setup.id))) {
+              showToast({ message: NOT_CHANGED });
+              return;
+            }
             showToast({ message: `${name} removed from your routine` });
             router.back();
           },
@@ -227,7 +246,11 @@ export default function RoutineDetail() {
           takenAt={linked?.loggedAt}
           onTaken={() => setTaking(today)}
           onSkipped={async () => {
-            await markSkipped(setup.id, today);
+            if (!(await markSkipped(setup.id, today))) {
+              vitaHaptic('warn');
+              showToast({ message: NOT_CHANGED });
+              return;
+            }
             vitaHaptic('confirm');
             showToast({ message: 'Skipped today' });
           }}
@@ -344,8 +367,8 @@ export default function RoutineDetail() {
           label={paused ? 'Resume Routine' : 'Pause Routine'}
           onPress={async () => {
             const next = paused ? 'active' : 'inactive';
-            await setRoutineState(setup.id, next);
-            showToast({ message: next === 'inactive' ? 'Routine paused' : 'Routine resumed' });
+            const saved = await setRoutineState(setup.id, next);
+            showToast({ message: !saved ? NOT_CHANGED : next === 'inactive' ? 'Routine paused' : 'Routine resumed' });
           }}
         />
         {/* Destructive, and coloured as such — but at the bottom of a
@@ -372,15 +395,18 @@ export default function RoutineDetail() {
             setTaking(day);
           }}
           onSkipped={async () => {
-            await markSkipped(setup.id, openDay.logDate);
+            const saved = await markSkipped(setup.id, openDay.logDate);
             setOpenDay(null);
-            vitaHaptic('confirm');
-            showToast({ message: 'Marked skipped' });
+            vitaHaptic(saved ? 'confirm' : 'warn');
+            showToast({ message: saved ? 'Marked skipped' : NOT_CHANGED });
           }}
           onClear={async () => {
             const removed = await clearRoutineDay(setup.id, openDay.logDate);
             setOpenDay(null);
-            if (!removed) return;
+            if (!removed) {
+              showToast({ message: NOT_CHANGED });
+              return;
+            }
             showToast({
               message: 'Status cleared',
               actionLabel: 'Undo',
@@ -404,13 +430,13 @@ export default function RoutineDetail() {
           history={logs}
           onCancel={() => setTaking(null)}
           onConfirm={async (draft) => {
-            setTaking(null);
             const entry = await markTaken(setup.id, draft);
+            // On failure the sheet stays open with what was typed.
+            if (entry) setTaking(null);
             // Only on a write that landed.
             vitaHaptic(entry ? 'confirm' : 'warn');
-            showToast({
-              message: entry ? 'Recorded' : "We couldn't save that. Nothing was recorded.",
-            });
+            if (entry) showToast({ message: 'Recorded' });
+            return entry !== null;
           }}
         />
       ) : null}

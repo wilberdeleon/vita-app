@@ -25,6 +25,8 @@ export type DailyNutrition = DailyTotals & {
   isLoading: boolean;
   /** Persistence failure message, or null. */
   error: string | null;
+  /** The day could not be read: `entries` is unknown, not empty. */
+  loadFailed: boolean;
   entries: FoodEntry[];
   /** All four slots, in canonical order, empty ones included. */
   meals: MealSummary[];
@@ -38,7 +40,7 @@ export type DailyNutrition = DailyTotals & {
 };
 
 export function useDailyNutrition(): DailyNutrition {
-  const { status, logDate, entries, targets, error } = useNutrition();
+  const { status, logDate, entries, targets, error, failed } = useNutrition();
 
   return useMemo(() => {
     const totals = dailyTotals(entries, targets);
@@ -49,12 +51,13 @@ export function useDailyNutrition(): DailyNutrition {
       logDate,
       isLoading: status === 'loading',
       error,
+      loadFailed: failed.log,
       entries,
       meals,
       targets,
-      isEmpty: entries.length === 0,
+      isEmpty: entries.length === 0 && !failed.log,
       mealsLoggedCount: meals.filter((meal) => meal.itemCount > 0).length,
       totalMealSlots: meals.length,
     };
-  }, [status, logDate, entries, targets, error]);
+  }, [status, logDate, entries, targets, error, failed.log]);
 }

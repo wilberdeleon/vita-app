@@ -75,14 +75,14 @@ describe('getDay', () => {
     expect(records.map((record) => record.id)).toEqual(['a']);
   });
 
-  it('treats unparseable JSON as an empty day rather than throwing', async () => {
+  it('refuses to read unparseable JSON as an empty day', async () => {
     await AsyncStorage.setItem(dayKey('watertest', '2026-08-22'), '{ not json');
-    expect(await store.getDay('2026-08-22')).toEqual([]);
+    await expect(store.getDay('2026-08-22')).rejects.toThrow('Stored data could not be read');
   });
 
-  it('treats a stored non-array as an empty day', async () => {
+  it('refuses to read a stored non-array as an empty day', async () => {
     await AsyncStorage.setItem(dayKey('watertest', '2026-08-22'), JSON.stringify({ amountMl: 250 }));
-    expect(await store.getDay('2026-08-22')).toEqual([]);
+    await expect(store.getDay('2026-08-22')).rejects.toThrow('Stored data could not be read');
   });
 });
 

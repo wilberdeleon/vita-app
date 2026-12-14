@@ -4,7 +4,7 @@ import { Alert, StyleSheet, Text, View } from 'react-native';
 import {
   Button,
   Card,
-  EmptyState,
+  MissingRecord,
   Screen,
   ScreenHeader,
   SectionHeader,
@@ -36,7 +36,8 @@ export default function PeptideLogDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const entryId = decodeURIComponent(id ?? '');
 
-  const { findLog, findDefinition, updateLog, deleteLog, restoreLog } = usePeptideContext();
+  const { findLog, findDefinition, updateLog, deleteLog, restoreLog, status, loadFailed, reload } =
+    usePeptideContext();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
 
@@ -49,10 +50,12 @@ export default function PeptideLogDetail() {
     return (
       <Screen>
         <ScreenHeader title="Log" back />
-        <EmptyState
-          icon="help-circle-outline"
+        <MissingRecord
+          isLoading={status === 'loading'}
+          loadFailed={loadFailed}
           title="This log is no longer available"
           body="It may have been deleted already."
+          onRetry={() => void reload()}
         />
       </Screen>
     );
@@ -66,7 +69,11 @@ export default function PeptideLogDetail() {
   const save = async () => {
     if (!draft || saving) return;
     setSaving(true);
-    await updateLog(entry.id, draft);
+    if (!(await updateLog(entry.id, draft))) {
+      setSaving(false);
+      showToast({ message: "We couldn't save that. Nothing was changed." });
+      return;
+    }
     showToast({ message: 'Log updated' });
     router.back();
   };
@@ -85,7 +92,10 @@ export default function PeptideLogDetail() {
         onPress: () => {
           void (async () => {
             const removed = entry;
-            await deleteLog(entry.id);
+            if (!(await deleteLog(entry.id))) {
+              showToast({ message: "We couldn't delete that log. Nothing was changed." });
+              return;
+            }
             showToast({
               message: 'Peptide log deleted',
               actionLabel: 'Undo',

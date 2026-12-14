@@ -45,6 +45,8 @@ export type TodayRoutine = ResolvedSetup & {
 };
 
 export type PeptidesView = {
+  /** Routines could not be read. The lists are empty because they are unknown. */
+  loadFailed: boolean;
   isLoading: boolean;
   error: string | null;
   /**
@@ -119,7 +121,7 @@ function resolve(
 }
 
 export function usePeptides(): PeptidesView {
-  const { status, setups, customDefinitions, error, findDefinition, routineStatuses, today } =
+  const { status, setups, customDefinitions, error, loadFailed, findDefinition, routineStatuses, today } =
     usePeptideContext();
 
   return useMemo(() => {
@@ -159,16 +161,17 @@ export function usePeptides(): PeptidesView {
     return {
       isLoading: status === 'loading',
       error,
+      loadFailed,
       today: todayRoutines,
       needsSetup: resolved.filter((item) => item.routineState === 'needs-setup').sort(byName),
       active: active.filter((item) => !shownToday.has(item.setup.id)),
       inactive: resolved.filter((item) => item.routineState === 'inactive').sort(byName),
-      isEmpty: setups.length === 0,
+      isEmpty: setups.length === 0 && !loadFailed,
       orphanedCount,
     };
     // `customDefinitions` participates because `findDefinition` reads it
     // through a ref, so the identity of that callback never changes.
-  }, [status, setups, customDefinitions, error, findDefinition, routineStatuses, today]);
+  }, [status, setups, customDefinitions, error, loadFailed, findDefinition, routineStatuses, today]);
 }
 
 /** One setup by id, resolved. `null` while loading or if it no longer exists. */

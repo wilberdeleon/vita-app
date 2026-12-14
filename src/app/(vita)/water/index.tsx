@@ -2,7 +2,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { PressableScale, Screen, ScreenHeader, useToast } from '../../../components/ui';
+import {
+  LoadFailure,
+  PressableScale,
+  Screen,
+  ScreenHeader,
+  useToast,
+} from '../../../components/ui';
 import { AddWaterSheet } from '../../../features/water/components/AddWaterSheet';
 import { TodayEntries } from '../../../features/water/components/TodayEntries';
 import { WaterHero } from '../../../features/water/components/WaterHero';
@@ -62,7 +68,7 @@ import { useTheme } from '../../../theme/ThemeProvider';
 export default function Water() {
   const today = useWaterToday();
   const week = useWaterWeek();
-  const { addEntry, removeEntry, restoreEntry } = useWater();
+  const { addEntry, removeEntry, restoreEntry, reload } = useWater();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
 
@@ -90,8 +96,8 @@ export default function Water() {
     const saved = await addEntry(entry);
 
     if (!saved) {
+      // The sheet stays open and says so.
       vitaHaptic('warn');
-      showToast({ message: "We couldn't save that. Nothing was recorded." });
       return false;
     }
 
@@ -102,11 +108,14 @@ export default function Water() {
     return true;
   };
 
-  const handleDelete = (entry: WaterEntry) => {
+  const handleDelete = async (entry: WaterEntry) => {
     // Captured before removal so Undo restores the entry to where it was,
     // not to the end of the list.
     const index = today.entries.findIndex((candidate) => candidate.id === entry.id);
-    void removeEntry(entry.id);
+    if (!(await removeEntry(entry.id))) {
+      showToast({ message: "We couldn't remove that. Nothing was changed." });
+      return;
+    }
     showToast({
       message: `Removed · ${formatEntered(entry.enteredAmount, entry.enteredUnit)}`,
       actionLabel: 'Undo',
@@ -115,6 +124,15 @@ export default function Water() {
       },
     });
   };
+
+  if (today.loadFailed) {
+    return (
+      <Screen>
+        <ScreenHeader title="Water" back />
+        <LoadFailure title="Your water log couldn't be loaded" onRetry={() => void reload()} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen contentGap={spacing.xxxl}>
@@ -147,7 +165,7 @@ export default function Water() {
         <WaterHistoryStrip days={week} unit={today.unit} />
       </View>
 
-      <TodayEntries entries={today.recentFirst} isLoading={today.isLoading} onDelete={handleDelete} />
+      <TodayEntries entries={today.recentFirst} isLoading={today.isLoading} onDelete={(entry) => void handleDelete(entry)} />
 
       <AddWaterSheet
         visible={adding}

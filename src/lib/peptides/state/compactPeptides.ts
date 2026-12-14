@@ -49,7 +49,18 @@ export function compactPeptidesView(
   today: readonly TodayRoutine[],
   isEmpty: boolean,
   isLoading: boolean,
+  loadFailed = false,
 ): CompactPeptidesView {
+  if (loadFailed && !isLoading) {
+    return {
+      value: '—',
+      detail: "Couldn't load",
+      spoken: "Peptides. Your routines couldn't be loaded.",
+      outstanding: false,
+      isEmpty: false,
+    };
+  }
+
   const unanswered = today.filter((item) => item.mark === 'unconfirmed');
   const only = unanswered.length === 1 ? unanswered[0] : null;
 

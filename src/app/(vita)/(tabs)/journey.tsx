@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActionSheetIOS, Alert, Platform } from 'react-native';
-import { Screen, ScreenHeader } from '../../../components/ui';
+import { LoadFailure, Screen, ScreenHeader } from '../../../components/ui';
 import { todayLogDate } from '../../../lib/daily';
 import { entriesForJourney, useJourneys, usePhotos, useWeight } from '../../../lib/journey';
 import { JourneyView } from '../../../features/journey/components/JourneyView';
@@ -64,6 +64,15 @@ export default function Journey() {
     );
   }
 
+  if (journeys.loadFailed) {
+    return (
+      <Screen dockClearance>
+        <ScreenHeader title="My Journey" settings />
+        <LoadFailure title="Your Journeys couldn't be loaded" onRetry={() => void journeys.reload()} />
+      </Screen>
+    );
+  }
+
   if (!active) {
     return (
       <Screen dockClearance>
@@ -108,6 +117,7 @@ export default function Journey() {
     setManage((current) => ({ ...current, open: false }));
     void (async () => {
       if (await journeys.finishJourney(active.id)) router.push(`/journey/${active.id}`);
+      else Alert.alert('We couldn’t finish this Journey', 'Nothing was changed. Try again.');
     })();
   };
   const confirmFinish = () =>
@@ -119,6 +129,9 @@ export default function Journey() {
   return (
     <Screen dockClearance>
       <ScreenHeader title="My Journey" settings />
+      {photos.loadFailed ? (
+        <LoadFailure title="Your progress photos couldn't be loaded" onRetry={() => void photos.reload()} />
+      ) : null}
       <JourneyView
         key={active.id}
         journey={active}
@@ -127,6 +140,7 @@ export default function Journey() {
           status: weight.status === 'ready' && photos.status === 'ready' ? 'ready' : 'loading',
           weights: journeyWeights,
           photos: photoViews,
+          photosUnavailable: photos.loadFailed,
           unit: weight.unit,
         }}
         actions={{

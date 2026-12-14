@@ -53,8 +53,8 @@ function parseGoal(raw: string): number | null {
  * tracked totals, and VITA has no validated basis for a limit on either.
  */
 export default function FuelSetup() {
-  const { status, targets, updateTargets } = useNutrition();
-  const { status: waterStatus, goal: waterGoal, preferences, setGoal } = useWater();
+  const { status, targets, updateTargets, failed } = useNutrition();
+  const { status: waterStatus, goal: waterGoal, preferences, setGoal, goalLoadFailed } = useWater();
   const { dismiss } = useFuelSetup();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
@@ -94,12 +94,18 @@ export default function FuelSetup() {
     const grams = parseGoal(protein);
     if (kcal !== null) nutrition.calories = kcal;
     if (grams !== null) nutrition.protein = grams;
-    await updateTargets(Object.keys(nutrition).length > 0 ? nutrition : null);
+    let saved = await updateTargets(Object.keys(nutrition).length > 0 ? nutrition : null);
 
     // Water's own writer, in the user's own display unit — Water stores
     // canonical millilitres and this never bypasses that.
     const volume = parseGoal(water);
-    if (volume !== null) await setGoal(createWaterGoal(volume, unit));
+    if (volume !== null) saved = (await setGoal(createWaterGoal(volume, unit))) && saved;
+
+    if (!saved) {
+      setSaving(false);
+      showToast({ message: "We couldn't save all of your goals. Try again." });
+      return;
+    }
 
     showToast({ message: 'Fuel is set up' });
     setSaving(false);
@@ -114,6 +120,12 @@ export default function FuelSetup() {
         Set the daily goals you want Fuel to measure against. Every one is optional — leave a field
         blank and Fuel simply shows the total.
       </Text>
+
+      {failed.targets || goalLoadFailed ? (
+        <Text style={[styles.error, { color: surfaces.textSecondary }]}>
+          We couldn't load your saved goals, so these fields are blank. Saving replaces them.
+        </Text>
+      ) : null}
 
       <SectionHeader title="Nutrition" />
 

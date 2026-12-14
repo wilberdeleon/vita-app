@@ -23,6 +23,7 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { todayLogDate, type LogDate } from '../../daily/dates';
+import { createSafeList, type SafeList } from '../../daily/safeList';
 import { useDayRollover } from '../../daily/useDayRollover';
 import { asyncStorageNutritionRepository } from '../data/asyncStorageRepository';
 import type { NutritionRepository } from '../data/FoodLogRepository';
@@ -42,7 +43,13 @@ type NutritionState = {
   targets: NutritionTargets | null;
   /** Set when persistence failed, so the UI can say so instead of showing a silently empty day. */
   error: string | null;
+  /** What could not be read. An empty list beside `true` means *unknown*, never *none*. */
+  failed: NutritionLoadFailures;
 };
+
+export type NutritionLoadFailures = { log: boolean; foods: boolean; favorites: boolean; targets: boolean };
+
+const NOTHING_FAILED: NutritionLoadFailures = { log: false, foods: false, favorites: false, targets: false };
 
 type Action =
   | { type: 'loadStarted'; logDate: LogDate }
@@ -53,19 +60,24 @@ type Action =
       customFoods: VitaFood[];
       favorites: FavoriteFood[];
       targets: NutritionTargets | null;
+      failed: NutritionLoadFailures;
     }
-  | { type: 'loadFailed'; message: string }
   | { type: 'setEntries'; entries: FoodEntry[] }
   | { type: 'setCustomFoods'; customFoods: VitaFood[] }
   | { type: 'setFavorites'; favorites: FavoriteFood[] }
   | { type: 'setTargets'; targets: NutritionTargets | null }
   | { type: 'setError'; message: string | null };
 
+function loadMessage(failed: NutritionLoadFailures): string {
+  if (failed.log) return "We couldn't load your food log.";
+  if (failed.targets) return "We couldn't load your goals.";
+  return "We couldn't load your saved foods.";
+}
+
 function reducer(state: NutritionState, action: Action): NutritionState {
   switch (action.type) {
     case 'loadStarted':
-      // Entries are cleared alongside the date change so a stale day's
-      // entries can never be written under the new day's key mid-flight.
+      // Cleared with the date, so one day is never shown under another's name.
       return { ...state, status: 'loading', logDate: action.logDate, entries: [], error: null };
     case 'loadFinished':
       return {
@@ -75,43 +87,51 @@ function reducer(state: NutritionState, action: Action): NutritionState {
         customFoods: action.customFoods,
         favorites: action.favorites,
         targets: action.targets,
-        error: null,
+        error: Object.values(action.failed).some(Boolean) ? loadMessage(action.failed) : null,
+        failed: action.failed,
       };
-    case 'loadFailed':
-      return { ...state, status: 'ready', error: action.message };
+    // Each of these follows a successful save, so the list is now known.
     case 'setEntries':
-      return { ...state, entries: action.entries };
+      return { ...state, entries: action.entries, error: null, failed: { ...state.failed, log: false } };
     case 'setCustomFoods':
-      return { ...state, customFoods: action.customFoods };
+      return { ...state, customFoods: action.customFoods, error: null, failed: { ...state.failed, foods: false } };
     case 'setFavorites':
-      return { ...state, favorites: action.favorites };
+      return { ...state, favorites: action.favorites, error: null, failed: { ...state.failed, favorites: false } };
     case 'setTargets':
-      return { ...state, targets: action.targets };
+      return { ...state, targets: action.targets, error: null, failed: { ...state.failed, targets: false } };
     case 'setError':
       return { ...state, error: action.message };
   }
 }
 
 export type NutritionContextValue = NutritionState & {
-  addEntry: (entry: FoodEntry) => Promise<void>;
-  updateEntry: (id: string, changes: Partial<Omit<FoodEntry, 'id' | 'logDate'>>) => Promise<void>;
-  removeEntry: (id: string) => Promise<void>;
+  /**
+   * Every write resolves `true` only once it is stored. On `false` nothing was
+   * changed, on screen or on disk, and the caller must not confirm it.
+   *
+   * An entry is stored on its own `logDate`, whichever day is on screen.
+   */
+  addEntry: (entry: FoodEntry) => Promise<boolean>;
+  updateEntry: (id: string, changes: Partial<Omit<FoodEntry, 'id' | 'logDate'>>) => Promise<boolean>;
+  removeEntry: (id: string) => Promise<boolean>;
   /** Re-inserts a removed entry in its original position — powers Undo. */
-  restoreEntry: (entry: FoodEntry, index: number) => Promise<void>;
+  restoreEntry: (entry: FoodEntry, index: number) => Promise<boolean>;
   /**
    * Writes goals the **user authored**, or clears them with `null`.
    *
    * Clearing restores *no goal* — never the synthetic figures 5.6A removed.
    */
-  updateTargets: (targets: NutritionTargets | null) => Promise<void>;
+  updateTargets: (targets: NutritionTargets | null) => Promise<boolean>;
+  /** Reads the day on screen again — Try again after a failed load. */
+  reload: () => Promise<void>;
   selectDate: (logDate: LogDate) => void;
-  /** Adds a food to My Foods. Returns it so callers can log it immediately. */
-  saveCustomFood: (food: VitaFood) => Promise<VitaFood>;
-  removeCustomFood: (vitaId: string) => Promise<void>;
+  /** Adds a food to My Foods, replacing one with the same id. */
+  saveCustomFood: (food: VitaFood) => Promise<boolean>;
+  removeCustomFood: (vitaId: string) => Promise<boolean>;
   /** Looks a food up by id across My Foods and favorites. */
   findFood: (vitaId: string) => VitaFood | undefined;
   isFavorite: (vitaId: string) => boolean;
-  /** Adds or removes, depending on current state. Returns the new state. */
+  /** Adds or removes, depending on what is stored. Returns the resulting state. */
   toggleFavorite: (food: VitaFood) => Promise<boolean>;
 };
 
@@ -131,16 +151,27 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
     favorites: [],
     targets: null,
     error: null,
+    failed: NOTHING_FAILED,
   });
 
-  /**
-   * Refs shadow the reducer state so a mutation reads the true current
-   * array even when two fire in the same tick — reducer state wouldn't have
-   * re-rendered yet, and the second write would silently drop the first.
-   */
-  const entriesRef = useRef<FoodEntry[]>([]);
-  const customFoodsRef = useRef<VitaFood[]>([]);
-  const favoritesRef = useRef<FavoriteFood[]>([]);
+  const lists = useMemo(() => {
+    const days = new Map<LogDate, SafeList<FoodEntry>>();
+    return {
+      foods: createSafeList(() => repository.getCustomFoods(), (next) => repository.saveCustomFoods(next)),
+      favorites: createSafeList(() => repository.getFavorites(), (next) => repository.saveFavorites(next)),
+      /** One list per day, so nothing can be saved under another day's key. */
+      day(logDate: LogDate): SafeList<FoodEntry> {
+        const existing = days.get(logDate);
+        if (existing) return existing;
+        const list = createSafeList(
+          () => repository.getEntries(logDate),
+          (next: FoodEntry[]) => repository.saveEntries(logDate, next),
+        );
+        days.set(logDate, list);
+        return list;
+      },
+    };
+  }, [repository]);
   const logDateRef = useRef<LogDate>(state.logDate);
   /** False once the user has deliberately navigated to a day other than today. */
   const followToday = useRef(true);
@@ -149,37 +180,36 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
     async (logDate: LogDate) => {
       logDateRef.current = logDate;
       dispatch({ type: 'loadStarted', logDate });
-      try {
-        const [entries, storedTargets, customFoods, favorites] = await Promise.all([
-          repository.getEntries(logDate),
-          repository.getTargets(),
-          repository.getCustomFoods(),
-          repository.getFavorites(),
-        ]);
-        // A slower load for a date the user has already navigated away from
-        // must not overwrite the newer one.
-        if (logDateRef.current !== logDate) return;
-        entriesRef.current = entries;
-        customFoodsRef.current = customFoods;
-        favoritesRef.current = favorites;
-        dispatch({
-          type: 'loadFinished',
-          logDate,
-          entries,
-          customFoods,
-          favorites,
-          targets: storedTargets,
-        });
-      } catch {
-        if (logDateRef.current !== logDate) return;
-        entriesRef.current = [];
-        customFoodsRef.current = [];
-        favoritesRef.current = [];
-        dispatch({ type: 'loadFailed', message: "We couldn't load your food log." });
-      }
+      const day = lists.day(logDate);
+      const [log, targets, foods, favorites] = await Promise.allSettled([
+        day.load(),
+        repository.getTargets(),
+        lists.foods.load(),
+        lists.favorites.load(),
+      ]);
+      // A slower load for a date the user has already navigated away from
+      // must not overwrite the newer one.
+      if (logDateRef.current !== logDate) return;
+      // `peek` rather than the loaded value: a change may have been stored
+      // while the slowest of these was still reading.
+      dispatch({
+        type: 'loadFinished',
+        logDate,
+        entries: day.peek() ?? [],
+        customFoods: lists.foods.peek() ?? [],
+        favorites: lists.favorites.peek() ?? [],
+        targets: targets.status === 'fulfilled' ? targets.value : null,
+        failed: {
+          log: log.status === 'rejected' && day.peek() === null,
+          targets: targets.status === 'rejected',
+          foods: foods.status === 'rejected' && lists.foods.peek() === null,
+          favorites: favorites.status === 'rejected' && lists.favorites.peek() === null,
+        },
+      });
     },
-    [repository],
+    [repository, lists],
   );
+  const reload = useCallback(() => load(logDateRef.current), [load]);
 
   useEffect(() => {
     void load(todayLogDate());
@@ -189,10 +219,6 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
    * Day rollover. Someone who logs breakfast, backgrounds the app, and
    * returns the next morning should not be shown yesterday's totals under
    * "Today". Only rolls when the user is actually following today.
-   *
-   * The behavior is unchanged from Sprint 2 — the mechanics moved to
-   * `src/lib/daily/useDayRollover` in slice 3.1 so Water and Peptides get the
-   * same rollover rather than each writing their own AppState listener.
    */
   const readLogDate = useCallback(() => logDateRef.current, []);
   const readFollowToday = useCallback(() => followToday.current, []);
@@ -204,91 +230,98 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
     onRollover: handleRollover,
   });
 
-  const commit = useCallback(
-    async (next: FoodEntry[]) => {
-      const logDate = logDateRef.current;
-      entriesRef.current = next;
-      dispatch({ type: 'setEntries', entries: next });
+  const changeDay = useCallback(
+    async (logDate: LogDate, change: (current: FoodEntry[]) => FoodEntry[] | null): Promise<boolean> => {
       try {
-        await repository.saveEntries(logDate, next);
-        dispatch({ type: 'setError', message: null });
+        const next = await lists.day(logDate).update(change);
+        if (next === null) return false;
+        if (logDateRef.current === logDate) dispatch({ type: 'setEntries', entries: next });
+        return true;
       } catch {
-        // State keeps the optimistic value — reverting would throw away
-        // what the user just did. The message is what tells them it isn't
-        // saved yet, rather than letting them find out after a restart.
-        dispatch({ type: 'setError', message: "We couldn't save that. Your log may not persist." });
+        dispatch({ type: 'setError', message: "We couldn't save that. Nothing was changed." });
+        return false;
       }
     },
-    [repository],
+    [lists],
   );
 
   const addEntry = useCallback(
-    (entry: FoodEntry) => commit([...entriesRef.current, entry]),
-    [commit],
+    (entry: FoodEntry) => changeDay(entry.logDate, (current) => [...current, entry]),
+    [changeDay],
   );
 
   const updateEntry = useCallback(
     (id: string, changes: Partial<Omit<FoodEntry, 'id' | 'logDate'>>) =>
-      commit(entriesRef.current.map((entry) => (entry.id === id ? { ...entry, ...changes } : entry))),
-    [commit],
+      changeDay(logDateRef.current, (current) =>
+        current.some((entry) => entry.id === id)
+          ? current.map((entry) => (entry.id === id ? { ...entry, ...changes } : entry))
+          : null,
+      ),
+    [changeDay],
   );
 
   const removeEntry = useCallback(
-    (id: string) => commit(entriesRef.current.filter((entry) => entry.id !== id)),
-    [commit],
+    (id: string) =>
+      changeDay(logDateRef.current, (current) =>
+        current.some((entry) => entry.id === id) ? current.filter((entry) => entry.id !== id) : null,
+      ),
+    [changeDay],
   );
 
   const restoreEntry = useCallback(
-    (entry: FoodEntry, index: number) => {
-      const next = [...entriesRef.current];
-      next.splice(Math.min(Math.max(index, 0), next.length), 0, entry);
-      return commit(next);
-    },
-    [commit],
+    (entry: FoodEntry, index: number) =>
+      changeDay(entry.logDate, (current) => {
+        if (current.some((existing) => existing.id === entry.id)) return null;
+        const next = [...current];
+        next.splice(Math.min(Math.max(index, 0), next.length), 0, entry);
+        return next;
+      }),
+    [changeDay],
   );
 
   const updateTargets = useCallback(
     async (targets: NutritionTargets | null) => {
-      dispatch({ type: 'setTargets', targets });
       try {
         await repository.saveTargets(targets);
+        dispatch({ type: 'setTargets', targets });
+        return true;
       } catch {
         dispatch({ type: 'setError', message: "We couldn't save your goals." });
+        return false;
       }
     },
     [repository],
+  );
+
+  const changeFoods = useCallback(
+    async (change: (current: VitaFood[]) => VitaFood[], failure: string): Promise<boolean> => {
+      try {
+        const next = await lists.foods.update(change);
+        dispatch({ type: 'setCustomFoods', customFoods: next ?? [] });
+        return true;
+      } catch {
+        dispatch({ type: 'setError', message: failure });
+        return false;
+      }
+    },
+    [lists],
   );
 
   const saveCustomFood = useCallback(
-    async (food: VitaFood) => {
+    (food: VitaFood) =>
       // Replace-by-id rather than append, so editing a custom food later
       // updates it instead of creating a near-duplicate in My Foods.
-      const existing = customFoodsRef.current.filter((candidate) => candidate.vitaId !== food.vitaId);
-      const next = [food, ...existing];
-      customFoodsRef.current = next;
-      dispatch({ type: 'setCustomFoods', customFoods: next });
-      try {
-        await repository.saveCustomFoods(next);
-      } catch {
-        dispatch({ type: 'setError', message: "We couldn't save that food. It may not persist." });
-      }
-      return food;
-    },
-    [repository],
+      changeFoods(
+        (current) => [food, ...current.filter((candidate) => candidate.vitaId !== food.vitaId)],
+        "We couldn't save that food.",
+      ),
+    [changeFoods],
   );
 
   const removeCustomFood = useCallback(
-    async (vitaId: string) => {
-      const next = customFoodsRef.current.filter((food) => food.vitaId !== vitaId);
-      customFoodsRef.current = next;
-      dispatch({ type: 'setCustomFoods', customFoods: next });
-      try {
-        await repository.saveCustomFoods(next);
-      } catch {
-        dispatch({ type: 'setError', message: "We couldn't remove that food." });
-      }
-    },
-    [repository],
+    (vitaId: string) =>
+      changeFoods((current) => current.filter((food) => food.vitaId !== vitaId), "We couldn't remove that food."),
+    [changeFoods],
   );
 
   /**
@@ -300,36 +333,37 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
    */
   const findFood = useCallback(
     (vitaId: string) =>
-      customFoodsRef.current.find((food) => food.vitaId === vitaId) ??
-      favoritesRef.current.find((favorite) => favorite.vitaId === vitaId)?.food,
-    [],
+      lists.foods.peek()?.find((food) => food.vitaId === vitaId) ??
+      lists.favorites.peek()?.find((favorite) => favorite.vitaId === vitaId)?.food,
+    [lists],
   );
 
   const isFavorite = useCallback(
-    (vitaId: string) => favoritesRef.current.some((favorite) => favorite.vitaId === vitaId),
-    [],
+    (vitaId: string) => lists.favorites.peek()?.some((favorite) => favorite.vitaId === vitaId) ?? false,
+    [lists],
   );
 
   const toggleFavorite = useCallback(
     async (food: VitaFood) => {
-      const existing = favoritesRef.current.some((favorite) => favorite.vitaId === food.vitaId);
-      // Newest first, so the Favorites screen has a deterministic order
-      // without needing a sort at render time.
-      const next = existing
-        ? favoritesRef.current.filter((favorite) => favorite.vitaId !== food.vitaId)
-        : [toFavorite(food), ...favoritesRef.current];
-
-      favoritesRef.current = next;
-      dispatch({ type: 'setFavorites', favorites: next });
-
+      let favorited = false;
       try {
-        await repository.saveFavorites(next);
+        const next = await lists.favorites.update((current) => {
+          const existing = current.some((favorite) => favorite.vitaId === food.vitaId);
+          favorited = !existing;
+          // Newest first, so the Favorites screen has a deterministic order
+          // without needing a sort at render time.
+          return existing
+            ? current.filter((favorite) => favorite.vitaId !== food.vitaId)
+            : [toFavorite(food), ...current];
+        });
+        dispatch({ type: 'setFavorites', favorites: next ?? [] });
+        return favorited;
       } catch {
         dispatch({ type: 'setError', message: "We couldn't save that favorite." });
+        return isFavorite(food.vitaId);
       }
-      return !existing;
     },
-    [repository],
+    [lists, isFavorite],
   );
 
   const selectDate = useCallback(
@@ -348,6 +382,7 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
       removeEntry,
       restoreEntry,
       updateTargets,
+      reload,
       selectDate,
       saveCustomFood,
       removeCustomFood,
@@ -362,6 +397,7 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
       removeEntry,
       restoreEntry,
       updateTargets,
+      reload,
       selectDate,
       saveCustomFood,
       removeCustomFood,

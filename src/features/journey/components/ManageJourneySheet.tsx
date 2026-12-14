@@ -58,7 +58,10 @@ export function ManageJourneySheet({ visible, journey, today, initialMode = 'men
     setSaving(true);
     const saved = await onExtend(newEnd);
     if (saved) onClose();
-    else setSaving(false);
+    else {
+      setSaving(false);
+      Alert.alert('We couldn’t extend this Journey', 'Nothing was changed. Try again.');
+    }
   };
 
   const finish = () => {

@@ -497,7 +497,7 @@ describe('loading and failure', () => {
 
   });
 
-  it('keeps the optimistic value on a save failure and says it may not persist', async () => {
+  it('shows only what is stored when a save fails, and says so', async () => {
     const { repository } = fakeRepository();
     const failing: WaterRepository = {
       ...repository,
@@ -511,10 +511,8 @@ describe('loading and failure', () => {
       await water.addEntry(entryOf(16, 'floz'));
     });
 
-    // Reverting would throw away what the user just did; the message is what
-    // tells them it isn't saved.
-    expect(water.entries).toHaveLength(1);
-    expect(today.error).toBe("We couldn't save that. Your water log may not persist.");
+    expect(water.entries).toHaveLength(0);
+    expect(today.error).toBe("We couldn't save that. Nothing was changed.");
 
   });
 });

@@ -1,7 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
-import { Button, EmptyState, Screen, ScreenHeader, useToast } from '../../../../components/ui';
+import {
+  Button,
+  MissingRecord,
+  Screen,
+  ScreenHeader,
+  useToast,
+} from '../../../../components/ui';
 import { FavoriteButton } from '../../../../features/fuel/components/FavoriteButton';
 import { FoodFacts } from '../../../../features/fuel/components/FoodFacts';
 import { FoodIdentity } from '../../../../features/fuel/components/FoodIdentity';
@@ -49,7 +55,7 @@ export default function EditLogEntry() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const entryId = decodeURIComponent(id ?? '');
 
-  const { entries, findFood, updateEntry, removeEntry, restoreEntry } = useNutrition();
+  const { entries, findFood, updateEntry, removeEntry, restoreEntry, status, failed, reload } = useNutrition();
   const { showToast } = useToast();
 
   const entry = entries.find((candidate) => candidate.id === entryId);
@@ -114,10 +120,12 @@ export default function EditLogEntry() {
     return (
       <Screen>
         <ScreenHeader title="Edit entry" back />
-        <EmptyState
-          icon="help-circle-outline"
+        <MissingRecord
+          isLoading={status === 'loading'}
+          loadFailed={failed.log}
           title="This entry is no longer in your log"
           body="It may have been removed already."
+          onRetry={() => void reload()}
         />
       </Screen>
     );
@@ -135,7 +143,7 @@ export default function EditLogEntry() {
     setSaving(true);
 
     // Only the user-selected mutable fields.
-    await updateEntry(entry.id, {
+    const saved = await updateEntry(entry.id, {
       meal,
       serving: {
         label: serving.label,
@@ -145,6 +153,11 @@ export default function EditLogEntry() {
       },
       nutrition: preview,
     });
+    if (!saved) {
+      setSaving(false);
+      showToast({ message: "We couldn't save that. Nothing was changed." });
+      return;
+    }
 
     showToast({ message: `Updated · ${entry.name}` });
     // Editing is reached from the Food Log, so `back` returns exactly there
@@ -152,9 +165,12 @@ export default function EditLogEntry() {
     router.back();
   };
 
-  const handleRemove = () => {
+  const handleRemove = async () => {
     const index = entries.findIndex((candidate) => candidate.id === entry.id);
-    void removeEntry(entry.id);
+    if (!(await removeEntry(entry.id))) {
+      showToast({ message: "We couldn't remove that. Nothing was changed." });
+      return;
+    }
     showToast({
       message: `Removed · ${entry.name}`,
       actionLabel: 'Undo',
@@ -197,7 +213,7 @@ export default function EditLogEntry() {
         * the one irreversible control on the screen as "button". §48, §77.
         */}
       <Pressable
-        onPress={handleRemove}
+        onPress={() => void handleRemove()}
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel={`Remove ${entry.name} from log`}

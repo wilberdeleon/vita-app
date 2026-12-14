@@ -318,7 +318,9 @@ describe('deleting and restoring', () => {
       });
     });
 
-    await act(async () => context.deleteLog(entry!.id));
+    await act(async () => {
+      await context.deleteLog(entry!.id);
+    });
     expect([...days.values()].flat()).toHaveLength(0);
     expect(context.logs).toHaveLength(0);
   });
@@ -336,8 +338,12 @@ describe('deleting and restoring', () => {
       });
     });
 
-    await act(async () => context.deleteLog(entry!.id));
-    await act(async () => context.restoreLog(entry!));
+    await act(async () => {
+      await context.deleteLog(entry!.id);
+    });
+    await act(async () => {
+      await context.restoreLog(entry!);
+    });
 
     // Same id, same timestamps — Undo puts back the record, not a copy of it.
     const stored = [...days.values()].flat();
@@ -359,7 +365,9 @@ describe('deleting and restoring', () => {
       await context.addLog('setup-1', { authoredAmount: 1, authoredUnit: 'mg', loggedAt: noonDaysAgo(0) });
     });
 
-    await act(async () => context.deleteLog(first!.id));
+    await act(async () => {
+      await context.deleteLog(first!.id);
+    });
     expect([...days.values()].flat()).toHaveLength(1);
   });
 });

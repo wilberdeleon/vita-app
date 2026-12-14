@@ -105,16 +105,16 @@ describe('round trips', () => {
 });
 
 describe('corrupt storage', () => {
-  it('reads unparseable JSON as empty, without throwing', async () => {
+  it('refuses to read unparseable JSON as empty; a unit falls back', async () => {
     await AsyncStorage.setItem(JourneyKeys.weight, '{not json');
     await AsyncStorage.setItem(JourneyKeys.preferences, '}}');
-    expect(await repo.getEntries()).toEqual([]);
+    await expect(repo.getEntries()).rejects.toThrow('Stored data could not be read');
     expect(await repo.getPreferences()).toBeNull();
   });
 
-  it('reads a non-array as empty', async () => {
+  it('refuses to read a non-array as empty', async () => {
     await AsyncStorage.setItem(JourneyKeys.weight, JSON.stringify({ entries: [] }));
-    expect(await repo.getEntries()).toEqual([]);
+    await expect(repo.getEntries()).rejects.toThrow('Stored data could not be read');
   });
 
   it('drops malformed records whole and keeps the valid ones — never repairs', async () => {

@@ -2,7 +2,14 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Button, PressableScale, Screen, ScreenHeader, useToast } from '../../../components/ui';
+import {
+  Button,
+  LoadFailure,
+  PressableScale,
+  Screen,
+  ScreenHeader,
+  useToast,
+} from '../../../components/ui';
 import { ActivityLink } from '../../../features/peptides/components/ActivityLink';
 import { NeedsSetupNotice } from '../../../features/peptides/components/NeedsSetupNotice';
 import { RoutineList } from '../../../features/peptides/components/RoutineList';
@@ -63,7 +70,7 @@ import { useTheme } from '../../../theme/ThemeProvider';
  */
 export default function Peptides() {
   const peptides = usePeptides();
-  const { today, markTaken, markSkipped, clearRoutineDay, restoreRoutineDay, logsForSetup } =
+  const { today, markTaken, markSkipped, clearRoutineDay, restoreRoutineDay, logsForSetup, reload } =
     usePeptideContext();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
@@ -74,7 +81,11 @@ export default function Peptides() {
     router.push(`/peptides/routine/${encodeURIComponent(item.setup.id)}`);
 
   const skip = async (item: TodayRoutineModel) => {
-    await markSkipped(item.setup.id, today);
+    if (!(await markSkipped(item.setup.id, today))) {
+      vitaHaptic('warn');
+      showToast({ message: "We couldn't save that. Nothing was recorded." });
+      return;
+    }
     // One haptic per completed state change. Peptides had none before 5.4;
     // `TakenSheet` fires nothing of its own, so nothing double-fires.
     vitaHaptic('confirm');
@@ -91,7 +102,10 @@ export default function Peptides() {
    */
   const change = async (item: TodayRoutineModel) => {
     const removed = await clearRoutineDay(item.setup.id, today);
-    if (!removed) return;
+    if (!removed) {
+      showToast({ message: "We couldn't change that. Nothing was changed." });
+      return;
+    }
     showToast({
       message: `${item.name} · today cleared`,
       actionLabel: 'Undo',
@@ -119,7 +133,7 @@ export default function Peptides() {
           ? `${unanswered} scheduled today · ${answered} answered`
           : `${unanswered} scheduled today`;
 
-  const hasRoutines = !peptides.isEmpty && !peptides.isLoading;
+  const hasRoutines = !peptides.isEmpty && !peptides.isLoading && !peptides.loadFailed;
 
   return (
     <Screen contentGap={spacing.xl}>
@@ -145,7 +159,9 @@ export default function Peptides() {
         }
       />
 
-      {peptides.error ? (
+      {peptides.loadFailed && !peptides.isLoading ? (
+        <LoadFailure title="Your routines couldn't be loaded" onRetry={() => void reload()} />
+      ) : peptides.error ? (
         <Text style={[styles.error, { color: palette.fat }]}>{peptides.error}</Text>
       ) : null}
 
@@ -336,16 +352,14 @@ export default function Peptides() {
           onCancel={() => setTaking(null)}
           onConfirm={async (draft) => {
             const routine = taking;
-            setTaking(null);
             const entry = await markTaken(routine.setup.id, draft);
+            // On failure the sheet stays open with what was typed.
+            if (entry) setTaking(null);
             // Only on a write that landed — a vibration saying "recorded"
             // over a failed save is worse than none.
             vitaHaptic(entry ? 'confirm' : 'warn');
-            showToast({
-              message: entry
-                ? `${routine.name} · recorded`
-                : "We couldn't save that. Nothing was recorded.",
-            });
+            if (entry) showToast({ message: `${routine.name} · recorded` });
+            return entry !== null;
           }}
         />
       ) : null}

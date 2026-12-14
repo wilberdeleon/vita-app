@@ -2,12 +2,12 @@
  * Progress-photo metadata at `vita:v1:journey:photos` (6.6). Image bytes are
  * never stored here — only the facts and the owned file path.
  *
- * Validated on read like every VITA store: a malformed record is dropped,
- * never repaired, and reading never writes.
+ * Validated on read like every VITA store: a malformed record is left out,
+ * never repaired, and stays on disk.
  */
 
 import { isNonEmptyString, isRecord } from '../../daily/guards';
-import { readJson, removeKey, writeJson } from '../../daily/storage';
+import { readRecords, saveRecords, sortUniqueWith } from '../../daily/storage';
 import { JourneyKeys } from '../data/keys';
 import { PHOTO_FILE_PATTERN, type ProgressPhoto } from './model';
 
@@ -26,27 +26,9 @@ export function parsePhoto(value: unknown): ProgressPhoto | null {
   return { id, journeyId, file, takenAt, createdAt };
 }
 
-export const asyncStoragePhotoRepository: PhotoRepository = {
-  async getPhotos() {
-    const stored = await readJson(JourneyKeys.photos);
-    if (!Array.isArray(stored)) return [];
-    const photos: ProgressPhoto[] = [];
-    const seen = new Set<string>();
-    for (const candidate of stored) {
-      const photo = parsePhoto(candidate);
-      if (photo && !seen.has(photo.id)) {
-        seen.add(photo.id);
-        photos.push(photo);
-      }
-    }
-    return photos;
-  },
+const sortPhotos = sortUniqueWith(parsePhoto);
 
-  async savePhotos(photos) {
-    if (photos.length === 0) {
-      await removeKey(JourneyKeys.photos);
-      return;
-    }
-    await writeJson(JourneyKeys.photos, photos);
-  },
+export const asyncStoragePhotoRepository: PhotoRepository = {
+  getPhotos: () => readRecords(JourneyKeys.photos, sortPhotos),
+  savePhotos: (photos) => saveRecords(JourneyKeys.photos, photos, sortPhotos),
 };

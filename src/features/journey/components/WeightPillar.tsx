@@ -80,6 +80,7 @@ export function WeightPillar({ data, actions, showFuture = false, historyOnly = 
       const removed = await actions!.removeEntry(entry.id);
       if (!removed) {
         vitaHaptic('warn');
+        showToast({ message: "We couldn't delete that entry. Nothing was changed." });
         return;
       }
       showToast({

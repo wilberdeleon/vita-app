@@ -35,6 +35,8 @@ type Props = {
  * 6.8 and renders only in the `__DEV__` preview.
  */
 export function PhotosPillar({ data, actions, onOpen, showFuture = false }: Props) {
+  // The screen says why, and offers to try again.
+  if (data.photosUnavailable) return null;
   if (data.photos.length === 0) return <PhotosEmpty onAdd={actions?.onAdd} />;
   return <PhotosPopulated data={data} onAdd={actions?.onAdd} onOpen={onOpen} showFuture={showFuture} />;
 }

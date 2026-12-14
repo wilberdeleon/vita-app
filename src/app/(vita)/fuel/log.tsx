@@ -5,6 +5,7 @@ import {
   Card,
   DailyProgressCard,
   EmptyState,
+  LoadFailure,
   Screen,
   ScreenHeader,
   SectionHeader,
@@ -27,7 +28,7 @@ const PENDING = '—';
 
 export default function FoodLog() {
   const today = useDailyNutrition();
-  const { removeEntry, restoreEntry } = useNutrition();
+  const { removeEntry, restoreEntry, reload } = useNutrition();
   const { showToast } = useToast();
   const { surfaces } = useTheme();
 
@@ -36,11 +37,14 @@ export default function FoodLog() {
   /** `undefined` when the user has authored no calorie goal. */
   const goal = today.targets?.calories;
 
-  const handleDelete = (entry: FoodEntry) => {
+  const handleDelete = async (entry: FoodEntry) => {
     // Captured before removal so Undo restores the entry to where it was,
     // not to the end of the list.
     const index = today.entries.findIndex((candidate) => candidate.id === entry.id);
-    void removeEntry(entry.id);
+    if (!(await removeEntry(entry.id))) {
+      showToast({ message: "We couldn't remove that. Nothing was changed." });
+      return;
+    }
     showToast({
       message: `Removed · ${entry.name}`,
       actionLabel: 'Undo',
@@ -49,6 +53,15 @@ export default function FoodLog() {
       },
     });
   };
+
+  if (today.loadFailed) {
+    return (
+      <Screen>
+        <ScreenHeader title="Food Log" back />
+        <LoadFailure title="Your food log couldn't be loaded" onRetry={() => void reload()} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>

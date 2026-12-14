@@ -82,6 +82,7 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
   const [logDate, setLogDate] = useState<string>('');
   const [time, setTime] = useState('');
   const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -94,6 +95,7 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
     setLogDate(toLogDate(new Date(at)));
     setTime(toTimeInput(at));
     setSaving(false);
+    setFailed(false);
   }, [visible, entry, preferredUnit]);
 
   const typed = parseWeight(text);
@@ -130,6 +132,7 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
   const save = async () => {
     if (!canSave || weight === null) return;
     setSaving(true);
+    setFailed(false);
     Keyboard.dismiss();
     let saved: boolean;
     if (!entry) {
@@ -147,8 +150,12 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
       }
       saved = changes.weight || changes.loggedAt ? await onUpdate(entry.id, changes) : true;
     }
-    if (saved) onClose();
-    else setSaving(false);
+    if (saved) {
+      onClose();
+      return;
+    }
+    setSaving(false);
+    setFailed(true);
   };
 
   const confirmDelete = () => {
@@ -251,6 +258,12 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
               <Text style={[styles.error, { color: surfaces.textSecondary }]}>This date is before this Journey began.</Text>
             ) : null}
           </View>
+        ) : null}
+
+        {failed ? (
+          <Text style={[styles.error, { color: surfaces.textSecondary }]} accessibilityRole="alert">
+            We couldn't save that. Nothing was changed — try again.
+          </Text>
         ) : null}
 
         <Button

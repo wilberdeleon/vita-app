@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { PressableScale, Screen, ScreenHeader } from '../../../../components/ui';
+import { MissingRecord, PressableScale, Screen, ScreenHeader } from '../../../../components/ui';
 import { usePhotos, useJourneys } from '../../../../lib/journey';
 import { PhotoReviewSheet } from '../../../../features/journey/components/PhotoReviewSheet';
 import { whenLabel } from '../../../../features/journey/format';
@@ -33,9 +33,15 @@ export default function PhotoDetail() {
     return (
       <Screen>
         <ScreenHeader title="Progress Photo" back />
-        {photos.status === 'ready' && journeys.status === 'ready' ? (
-          <Text style={{ color: surfaces.textSecondary }}>This photo isn’t available.</Text>
-        ) : null}
+        <MissingRecord
+          isLoading={photos.status !== 'ready' || journeys.status !== 'ready'}
+          loadFailed={photos.loadFailed || journeys.loadFailed}
+          title="This photo isn’t available."
+          onRetry={() => {
+            void journeys.reload();
+            void photos.reload();
+          }}
+        />
       </Screen>
     );
   }
@@ -49,6 +55,7 @@ export default function PhotoDetail() {
         onPress: () => {
           void (async () => {
             if (await photos.removePhoto(photo.id)) router.back();
+            else Alert.alert('We couldn’t delete this photo', 'Nothing was changed. Try again.');
           })();
         },
       },

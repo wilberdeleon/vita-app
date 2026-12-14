@@ -126,15 +126,15 @@ describe('setups — round trip', () => {
 });
 
 describe('setups — read-time validation', () => {
-  it('treats unparseable JSON as empty rather than crashing', async () => {
+  it('refuses to read unparseable JSON as empty', async () => {
     await AsyncStorage.setItem(PeptideKeys.setups, '{ not json');
-    expect(await repo.getSetups()).toEqual([]);
+    await expect(repo.getSetups()).rejects.toThrow('Stored data could not be read');
   });
 
-  it('treats a non-array payload as empty', async () => {
-    for (const payload of [{ id: 'a' }, 'a string', 42, null]) {
+  it('refuses to read a non-array payload as empty', async () => {
+    for (const payload of [{ id: 'a' }, 'a string', 42]) {
       await putRaw(PeptideKeys.setups, payload);
-      expect(await repo.getSetups()).toEqual([]);
+      await expect(repo.getSetups()).rejects.toThrow('Stored data could not be read');
     }
   });
 
@@ -277,9 +277,9 @@ describe('custom definitions', () => {
     expect((await repo.getCustomDefinitions()).map((d) => d.id)).toEqual(['ok']);
   });
 
-  it('treats unparseable JSON as empty', async () => {
+  it('refuses to read unparseable JSON as empty', async () => {
     await AsyncStorage.setItem(PeptideKeys.customDefinitions, '][');
-    expect(await repo.getCustomDefinitions()).toEqual([]);
+    await expect(repo.getCustomDefinitions()).rejects.toThrow('Stored data could not be read');
   });
 
   it('is stored separately from setups, so deleting one cannot lose the other', async () => {

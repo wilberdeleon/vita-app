@@ -6,6 +6,7 @@ type Props = {
   today: readonly TodayRoutine[];
   isEmpty: boolean;
   isLoading: boolean;
+  loadFailed?: boolean;
   size: ModuleSize;
   onOpen: () => void;
   /** Enters Home's edit mode. */
@@ -31,10 +32,10 @@ type Props = {
  * that one selector and are tested there. **Nothing here mutates peptide
  * data**; the module has nothing to write with.
  */
-export function PeptidesModule({ today, isEmpty, isLoading, size, onOpen, onLongPress }: Props) {
+export function PeptidesModule({ today, isEmpty, isLoading, loadFailed, size, onOpen, onLongPress }: Props) {
   return (
     <CompactPeptidesModule
-      view={compactPeptidesView(today, isEmpty, isLoading)}
+      view={compactPeptidesView(today, isEmpty, isLoading, loadFailed)}
       size={size}
       onOpen={onOpen}
       onLongPress={onLongPress}

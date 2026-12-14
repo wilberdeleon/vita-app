@@ -105,8 +105,9 @@ export function FuelStrip({ today, size, onOpen, onLog, onLongPress }: Props) {
    * Fuel's three lines; they cannot **disagree**, because there is one
    * derivation and this file does no calorie arithmetic at all.
    */
-  const calories = calorieSummary(today, today.isLoading);
-  const spoken = `Fuel. ${calories.spoken}`;
+  const calories = calorieSummary(today, today.isLoading || today.loadFailed);
+  const spoken = today.loadFailed ? "Fuel. Today's food log couldn't be loaded." : `Fuel. ${calories.spoken}`;
+  const detail = today.loadFailed ? "Couldn't load" : calories.compactDetail;
 
   /* Amber past the goal, on the consumed figure and the rail — the treatment
      Fuel Home already uses for the same state. Never red. */
@@ -183,9 +184,9 @@ export function FuelStrip({ today, size, onOpen, onLog, onLongPress }: Props) {
    * same field, demoted from a 26pt figure back to a supporting line.
    */
   const secondary = (center: boolean) =>
-    calories.compactDetail === null ? null : (
+    detail === null ? null : (
       <Text style={[styles.secondary, center && styles.centered, { color: surfaces.textTertiary }]}>
-        {calories.compactDetail}
+        {detail}
       </Text>
     );
 

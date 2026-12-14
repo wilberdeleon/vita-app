@@ -1,13 +1,12 @@
 /**
  * AsyncStorage-backed app preferences.
  *
- * Built on the shared `readJson`/`writeJson` helpers, which already treat
- * unparseable JSON as absent rather than throwing — a corrupted preference
- * should cost the user their theme choice, not the ability to open the app.
+ * A corrupted preference costs the user their theme choice, not the ability
+ * to open the app, so this reads with `readPreference`.
  */
 
 import { isRecord } from '../../daily/guards';
-import { readJson, writeJson } from '../../daily/storage';
+import { readPreference, writeJson } from '../../daily/storage';
 import { DEFAULT_THEME_MODE, isThemeMode, type AppPreferences } from '../model/types';
 import type { PreferencesRepository } from './PreferencesRepository';
 import { PreferenceKeys } from './keys';
@@ -35,7 +34,7 @@ function parseAppPreferences(value: unknown): AppPreferences | null {
 
 export const asyncStoragePreferencesRepository: PreferencesRepository = {
   async get(): Promise<AppPreferences | null> {
-    return parseAppPreferences(await readJson(PreferenceKeys.app));
+    return parseAppPreferences(await readPreference(PreferenceKeys.app));
   },
 
   async save(preferences: AppPreferences): Promise<void> {

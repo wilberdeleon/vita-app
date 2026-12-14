@@ -2,15 +2,14 @@
  * AsyncStorage implementation of `WeightRepository`.
  *
  * Validated on read, on the principle every VITA store holds: a malformed
- * record is **dropped, never repaired**. A guessed weight in someone's
- * history is worse than a missing one, and invisible. Reading never writes;
- * a corrupt record stays on disk until the collection is next saved for a
- * real reason. Unparseable JSON reads as absent (`readJson`), so corruption
- * costs the affected data, never the ability to open Journey.
+ * record is left out, never repaired. A guessed weight in someone's history
+ * is worse than a missing one, and invisible. Left-out records stay on disk,
+ * and a history that cannot be read at all rejects rather than reading as
+ * empty — see `lib/daily/storage.ts`.
  */
 
 import { isNonEmptyString, isRecord } from '../../daily/guards';
-import { readJson, removeKey, writeJson } from '../../daily/storage';
+import { readPreference, readRecords, saveRecords, sortUniqueWith, writeJson } from '../../daily/storage';
 import { sortNewestFirst } from '../model/entries';
 import type { WeightEntry, WeightPreferences } from '../model/types';
 import { isValidWeight, isWeightUnit } from '../model/units';
@@ -35,35 +34,17 @@ function parsePreferences(value: unknown): WeightPreferences | null {
   return { unit: value.unit };
 }
 
+const sortEntries = sortUniqueWith(parseWeightEntry);
+
 export const asyncStorageWeightRepository: WeightRepository = {
   async getEntries() {
-    const stored = await readJson(JourneyKeys.weight);
-    if (!Array.isArray(stored)) return [];
-    const entries: WeightEntry[] = [];
-    const seen = new Set<string>();
-    for (const candidate of stored) {
-      const entry = parseWeightEntry(candidate);
-      // A duplicated id would make edit/delete ambiguous; the first wins.
-      if (entry && !seen.has(entry.id)) {
-        seen.add(entry.id);
-        entries.push(entry);
-      }
-    }
-    return sortNewestFirst(entries);
+    return sortNewestFirst(await readRecords(JourneyKeys.weight, sortEntries));
   },
 
-  async saveEntries(entries) {
-    // Empty is removed rather than stored as `[]`, matching the rest of
-    // VITA's collections — and it reads back as the same empty state.
-    if (entries.length === 0) {
-      await removeKey(JourneyKeys.weight);
-      return;
-    }
-    await writeJson(JourneyKeys.weight, entries);
-  },
+  saveEntries: (entries) => saveRecords(JourneyKeys.weight, entries, sortEntries),
 
   async getPreferences() {
-    return parsePreferences(await readJson(JourneyKeys.preferences));
+    return parsePreferences(await readPreference(JourneyKeys.preferences));
   },
 
   async savePreferences(preferences) {

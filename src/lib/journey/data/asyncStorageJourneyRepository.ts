@@ -1,20 +1,18 @@
 /**
  * AsyncStorage implementation of `JourneyRepository`.
  *
- * Validated on read like every VITA store: a malformed Journey is **dropped,
- * never repaired**, and nothing is invented to fill the gap — an unreadable
- * store reads as "no Journey yet", which the screen answers with Start a New
- * Journey. Reading never writes.
+ * Validated on read like every VITA store: a malformed Journey is left out,
+ * never repaired, and kept on disk. A collection that cannot be read at all
+ * rejects — it is never reported as "no Journey yet".
  *
  * **One active Journey** is enforced on write by the domain. Should a store
- * ever hold two (a torn write, a hand edit), only the most recently created
- * is treated as active; the others are left on disk untouched and shown
- * nowhere until a real save rewrites the collection.
+ * ever hold two, only the most recently created is treated as active; the
+ * others are shown nowhere and kept on disk.
  */
 
 import { isValidLogDate } from '../../daily/dates';
 import { isNonEmptyString, isRecord } from '../../daily/guards';
-import { readJson, removeKey, writeJson } from '../../daily/storage';
+import { readRecords, saveRecords, sortUniqueWith, type RecordSorter } from '../../daily/storage';
 import { JOURNEY_NAME_MAX, type Journey, type JourneyExtension } from '../model/journeys';
 import type { JourneyRepository } from './JourneyRepository';
 import { JourneyKeys } from './keys';
@@ -59,32 +57,29 @@ export function parseJourney(value: unknown): Journey | null {
   return null;
 }
 
-export const asyncStorageJourneyRepository: JourneyRepository = {
-  async getJourneys() {
-    const stored = await readJson(JourneyKeys.journeys);
-    if (!Array.isArray(stored)) return [];
-    const journeys: Journey[] = [];
-    const seen = new Set<string>();
-    for (const candidate of stored) {
-      const journey = parseJourney(candidate);
-      if (journey && !seen.has(journey.id)) {
-        seen.add(journey.id);
-        journeys.push(journey);
-      }
-    }
-    const active = journeys
-      .filter((journey) => journey.status === 'active')
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    if (active.length <= 1) return journeys;
-    const keep = active[0].id;
-    return journeys.filter((journey) => journey.status !== 'active' || journey.id === keep);
-  },
+const sortValid = sortUniqueWith(parseJourney);
 
-  async saveJourneys(journeys) {
-    if (journeys.length === 0) {
-      await removeKey(JourneyKeys.journeys);
-      return;
-    }
-    await writeJson(JourneyKeys.journeys, journeys);
+const sortJourneys: RecordSorter<Journey> = (stored) => {
+  const { records, held } = sortValid(stored);
+  const active = records
+    .filter((journey) => journey.status === 'active')
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const extra = new Set(active.slice(1));
+  return { records: records.filter((journey) => !extra.has(journey)), held: [...held, ...extra] };
+};
+
+export const asyncStorageJourneyRepository: JourneyRepository = {
+  getJourneys: () => readRecords(JourneyKeys.journeys, sortJourneys),
+
+  /**
+   * A stored Journey missing from `journeys` is kept, not deleted: VITA has no
+   * way to delete a Journey, so a missing one is one the app did not load.
+   */
+  saveJourneys: (journeys) => {
+    const saving = new Set(journeys.map((journey) => journey.id));
+    return saveRecords(JourneyKeys.journeys, journeys, (stored) => {
+      const { records, held } = sortValid(stored);
+      return { records, held: [...held, ...records.filter((journey) => !saving.has(journey.id))] };
+    });
   },
 };

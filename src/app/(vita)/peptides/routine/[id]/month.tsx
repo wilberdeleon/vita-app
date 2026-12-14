@@ -2,7 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { EmptyState, PressableScale, Screen, ScreenHeader } from '../../../../../components/ui';
+import {
+  MissingRecord,
+  PressableScale,
+  Screen,
+  ScreenHeader,
+} from '../../../../../components/ui';
 import {
   compareMonths,
   countMonth,
@@ -82,7 +87,7 @@ export default function MonthlyActivity() {
   const setupId = decodeURIComponent(id ?? '');
 
   const resolved = useResolvedSetup(setupId);
-  const { today } = usePeptideContext();
+  const { today, status, loadFailed, reload } = usePeptideContext();
   const { surfaces } = useTheme();
 
   const [month, setMonth] = useState(() => monthOf(today));
@@ -112,10 +117,12 @@ export default function MonthlyActivity() {
     return (
       <Screen>
         <ScreenHeader title="Monthly activity" back />
-        <EmptyState
-          icon="help-circle-outline"
+        <MissingRecord
+          isLoading={status === 'loading'}
+          loadFailed={loadFailed}
           title="This routine is no longer available"
           body="It may have been removed already."
+          onRetry={() => void reload()}
         />
       </Screen>
     );

@@ -54,7 +54,7 @@ export interface PeptideRepository {
    * enumerates keys: gaps are normal — nobody logs every day — and counting
    * backwards from today would read nothing on every skipped one.
    */
-  getRecentLogs(maxDays: number): Promise<PeptideLogEntry[]>;
+  getRecentLogs(maxDays: number, onUnreadable?: (logDate: LogDate) => void): Promise<PeptideLogEntry[]>;
 
   /**
    * ── Routine day statuses (slice 3.9) ─────────────────────────────────
@@ -70,7 +70,7 @@ export interface PeptideRepository {
 
   saveRoutineStatuses(logDate: LogDate, statuses: RoutineDayStatus[]): Promise<void>;
 
-  getRecentRoutineStatuses(maxDays: number): Promise<RoutineDayStatus[]>;
+  getRecentRoutineStatuses(maxDays: number, onUnreadable?: (logDate: LogDate) => void): Promise<RoutineDayStatus[]>;
 
   /**
    * ── Historical reads (slice 5.5B) ────────────────────────────────────
