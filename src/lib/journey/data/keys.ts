@@ -25,3 +25,10 @@ export const JourneyKeys = {
   /** `vita:v1:journey:photos` — progress-photo metadata; images live in files (6.6). */
   photos: singletonKey(JOURNEY_DOMAIN, 'photos'),
 } as const;
+
+/**
+ * The lock for Journeys, weigh-ins and photo records together: starting a
+ * Journey writes two of them, and every weigh-in and photo is checked against
+ * the Journey that owns it.
+ */
+export const JOURNEY_RECORDS = 'journey';

@@ -8,8 +8,8 @@
  *    after its start and not in the future.
  * 2. The picked/captured image is **copied** into VITA's own folder. If that
  *    fails, nothing is recorded.
- * 3. The record is written. If that fails, the copy is deleted again, so no
- *    orphan file is left behind.
+ * 3. The record is written. If that fails, the copy is deleted again. A copy
+ *    that will not go is reported, and tried again at the next change or load.
  *
  * A picker's temporary URI is never stored — only the owned copy's relative
  * path. The source (camera temp file or Photo Library asset) is never
@@ -17,9 +17,14 @@
  *
  * ## Deleting
  *
- * The record goes first (so nothing ever shows a photo whose file is gone),
- * then the owned file. A file that fails to delete is unreachable — no record
- * points at it.
+ * **The image goes first, then its record.** A private photo must never be
+ * called deleted while it is still on the phone, and a file with no record
+ * would be one nobody could find to delete. So if the file will not go,
+ * nothing changes and the photo is still there to try again; if it is the
+ * record that stays, the image is already gone and a retry clears the rest.
+ *
+ * After the app closes, a copy left by step 3 is a file in VITA's own photo
+ * folder that no record names, which is how Phase 2 will find it.
  *
  * Completed Journeys are read-only: add, re-date and delete all refuse them.
  */
@@ -34,7 +39,10 @@ import {
   useState,
   type PropsWithChildren,
 } from 'react';
-import { createSafeList } from '../../daily/safeList';
+import { RefusedError, SaveFailedError, createSafeList, failureMessage } from '../../daily/safeList';
+import { RecordConflictError } from '../../daily/storage';
+import { isRecord } from '../../daily/guards';
+import { JOURNEY_RECORDS } from '../data/keys';
 import { useJourneys } from '../state/JourneyProvider';
 import { documentPhotoFileStore, type PhotoFileStore } from './fileStore';
 import { isValidPhotoTime, newProgressPhoto, photoExtension, photosForJourney, type ProgressPhoto } from './model';
@@ -57,10 +65,15 @@ export type PhotosContextValue = {
   error: string | null;
   /** The photo records could not be read. Not the same as having no photos. */
   loadFailed: boolean;
+  /** Some stored photo records are kept but not shown. */
+  someHeld: boolean;
+  /** Why the last change did not go through, in words for the person. */
+  lastFailure: () => string | null;
   reload: () => Promise<void>;
   addPhoto: (input: AddPhotoInput) => Promise<ProgressPhoto | null>;
   /** Re-dates one photo. Its Journey never changes. */
   updateTakenAt: (id: string, takenAt: Date) => Promise<boolean>;
+  /** `true` only when both the image file and its record are gone. */
   removePhoto: (id: string) => Promise<boolean>;
 };
 
@@ -71,25 +84,53 @@ type Props = PropsWithChildren<{
   files?: PhotoFileStore;
 }>;
 
+function stillThere(photos: readonly ProgressPhoto[], id: string): ProgressPhoto {
+  const photo = photos.find((candidate) => candidate.id === id);
+  if (!photo) throw new RefusedError('That photo is no longer there. Nothing was changed.');
+  return photo;
+}
+
 export function PhotosProvider({ children, repository = asyncStoragePhotoRepository, files = documentPhotoFileStore }: Props) {
-  const journeys = useJourneys();
+  const { findStoredJourney } = useJourneys();
   const [status, setStatus] = useState<'loading' | 'ready'>('loading');
   const [photos, setPhotos] = useState<ProgressPhoto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const list = useMemo(() => createSafeList(repository.getPhotos, repository.savePhotos), [repository]);
+  const [someHeld, setSomeHeld] = useState(false);
+  const list = useMemo(() => createSafeList(JOURNEY_RECORDS, repository.getPhotos, repository.savePhotos), [repository]);
   const mounted = useRef(true);
-  const journeysRef = useRef(journeys.journeys);
-  journeysRef.current = journeys.journeys;
+  const failure = useRef<string | null>(null);
+  const lastFailure = useCallback(() => failure.current, []);
+  /** Owned copies whose photo was never saved and that could not be deleted yet. */
+  const leftovers = useRef(new Set<string>());
+
+  const show = useCallback(() => {
+    const known = list.peek();
+    if (known === null || !mounted.current) return;
+    setPhotos(known);
+    setSomeHeld(list.held().length > 0);
+    setLoadFailed(false);
+  }, [list]);
+
+  const clearLeftovers = useCallback(async () => {
+    for (const file of leftovers.current) {
+      try {
+        await files.remove(file);
+        leftovers.current.delete(file);
+      } catch {
+        // Still there; the next change or load tries again.
+      }
+    }
+  }, [files]);
 
   const reload = useCallback(async () => {
     setStatus('loading');
     try {
       await list.load();
       if (!mounted.current) return;
-      setPhotos(list.peek() ?? []);
-      setLoadFailed(false);
+      show();
       setError(null);
+      void clearLeftovers();
     } catch {
       if (!mounted.current) return;
       setLoadFailed(true);
@@ -97,7 +138,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
     } finally {
       if (mounted.current) setStatus('ready');
     }
-  }, [list]);
+  }, [list, show, clearLeftovers]);
 
   useEffect(() => {
     mounted.current = true;
@@ -107,87 +148,119 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
     };
   }, [reload]);
 
+  const explain = useCallback((message: string) => {
+    failure.current = message;
+    setError(message);
+  }, []);
+
+  /** Stores a change; throws if it was not stored. */
   const commit = useCallback(
-    async (change: (current: ProgressPhoto[]) => ProgressPhoto[] | null) => {
+    async (change: (current: ProgressPhoto[]) => Promise<ProgressPhoto[]>) => {
       try {
-        const next = await list.update(change);
-        if (next === null) return false;
-        setPhotos(next);
-        setLoadFailed(false);
+        await list.update(change);
         setError(null);
-        return true;
-      } catch {
-        setError("We couldn't save that photo change.");
-        return false;
+      } finally {
+        show();
       }
+      void clearLeftovers();
     },
-    [list],
+    [list, show, clearLeftovers],
   );
 
-  const activeJourney = (id: string) =>
-    journeysRef.current.find((journey) => journey.id === id && journey.status === 'active') ?? null;
+  /** The photo's Journey as stored now. Throws unless it is active. */
+  const activeJourney = useCallback(
+    async (id: string) => {
+      const journey = await findStoredJourney(id);
+      if (journey?.status !== 'active') throw new RefusedError('That Journey is not active. Nothing was changed.');
+      return journey;
+    },
+    [findStoredJourney],
+  );
 
   const addPhoto = useCallback(
     async ({ journeyId, sourceUri, mimeType, takenAt }: AddPhotoInput) => {
-      const journey = activeJourney(journeyId);
-      if (!journey || !isValidPhotoTime(takenAt, journey)) return null;
-      try {
-        // Nothing is copied until the records it belongs with are known.
-        await list.current();
-      } catch {
-        setError("We couldn't load your progress photos.");
-        return null;
-      }
       const photo = newProgressPhoto({ journeyId, takenAt, extension: photoExtension(sourceUri, mimeType) });
+      let copied = false;
       try {
-        await files.copyIn(sourceUri, photo.file);
-      } catch {
-        setError("We couldn't save that photo.");
-        return null;
-      }
-      if (!(await commit((current) => [...current, photo]))) {
+        await commit(async (current) => {
+          const journey = await activeJourney(journeyId);
+          if (!isValidPhotoTime(takenAt, journey)) throw new RefusedError("That date doesn't fit this Journey. Nothing was saved.");
+          // Copied only now, once the records it belongs with are known.
+          copied = true;
+          await files.copyIn(sourceUri, photo.file);
+          return [...current, photo];
+        });
+        return photo;
+      } catch (error) {
+        const stored = list.peek();
+        const mayBeSaved = error instanceof SaveFailedError && (!stored || stored.some((other) => other.id === photo.id));
+        if (!copied || mayBeSaved) {
+          explain(failureMessage(error, "We couldn't save that photo. Nothing was saved."));
+          return null;
+        }
         try {
           await files.remove(photo.file);
+          explain("We couldn't save that photo. Nothing was saved.");
         } catch {
-          // An unreferenced owned file is invisible; nothing else to do.
+          leftovers.current.add(photo.file);
+          explain("We couldn't save that photo, and a copy of it is still inside VITA. VITA will try again to delete the copy.");
         }
         return null;
       }
-      return photo;
     },
-    [files, list, commit],
+    [files, list, commit, activeJourney, explain],
   );
 
   const updateTakenAt = useCallback(
     async (id: string, takenAt: Date) => {
-      const isTarget = (candidate: ProgressPhoto) => candidate.id === id;
-      return commit((current) => {
-        const photo = current.find(isTarget);
-        const journey = photo && activeJourney(photo.journeyId);
-        if (!journey || !isValidPhotoTime(takenAt, journey)) return null;
-        return current.map((candidate) => (isTarget(candidate) ? { ...candidate, takenAt: takenAt.toISOString() } : candidate));
-      });
+      try {
+        await commit(async (current) => {
+          const photo = stillThere(current, id);
+          if (!isValidPhotoTime(takenAt, await activeJourney(photo.journeyId))) {
+            throw new RefusedError("That date doesn't fit this Journey. Nothing was changed.");
+          }
+          return current.map((candidate) => (candidate.id === id ? { ...candidate, takenAt: takenAt.toISOString() } : candidate));
+        });
+        return true;
+      } catch (error) {
+        explain(failureMessage(error, "We couldn't save that photo change. Nothing was changed."));
+        return false;
+      }
     },
-    [commit],
+    [commit, activeJourney, explain],
   );
 
   const removePhoto = useCallback(
     async (id: string) => {
-      let photo: ProgressPhoto | undefined;
-      const removed = await commit((current) => {
-        photo = current.find((candidate) => candidate.id === id);
-        if (!photo || !activeJourney(photo.journeyId)) return null;
-        return current.filter((candidate) => candidate.id !== id);
-      });
-      if (!removed || !photo) return false;
+      let imageGone = false;
       try {
-        await files.remove(photo.file);
-      } catch {
-        // The record is gone, so nothing can show the file; it is unreachable.
+        await commit(async (current) => {
+          const photo = stillThere(current, id);
+          await activeJourney(photo.journeyId);
+          // Another record may be the same photo, or mean this same file.
+          const others = [...list.held(), ...current.filter((candidate) => candidate.id !== id)];
+          if (others.some((other) => isRecord(other) && (other.id === id || other.file === photo.file))) {
+            throw new RecordConflictError('photos');
+          }
+          try {
+            await files.remove(photo.file);
+          } catch {
+            throw new RefusedError("The photo couldn't be deleted. It is still in VITA; nothing was removed.");
+          }
+          imageGone = true;
+          return current.filter((candidate) => candidate.id !== id);
+        });
+        return true;
+      } catch (error) {
+        explain(
+          imageGone
+            ? "The image was deleted, but its place in this Journey couldn't be cleared. Delete it again to finish."
+            : failureMessage(error, "The photo couldn't be deleted. It is still in VITA; nothing was removed."),
+        );
+        return false;
       }
-      return true;
     },
-    [files, commit],
+    [files, list, commit, activeJourney, explain],
   );
 
   const value = useMemo<PhotosContextValue>(
@@ -197,12 +270,14 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
       uriFor: (photo: ProgressPhoto) => files.uriFor(photo.file),
       error,
       loadFailed,
+      someHeld,
+      lastFailure,
       reload,
       addPhoto,
       updateTakenAt,
       removePhoto,
     }),
-    [status, photos, files, error, loadFailed, reload, addPhoto, updateTakenAt, removePhoto],
+    [status, photos, files, error, loadFailed, someHeld, lastFailure, reload, addPhoto, updateTakenAt, removePhoto],
   );
 
   return <PhotosContext.Provider value={value}>{children}</PhotosContext.Provider>;

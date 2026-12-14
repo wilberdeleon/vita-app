@@ -162,12 +162,13 @@ describe('Journey-owned weigh-ins cannot predate the Journey', () => {
     expect(wr.stored()).toEqual([]);
   });
 
-  it('each Journey uses its own start day', async () => {
+  it('a date inside another, finished Journey is judged by the one it is for', async () => {
     const { wr } = await mount();
     const july = local('2026-07-15', 8);
-    expect(await run(() => w.addEntry(180, 'lb', july, 'j-b'))).toBe(true);
     expect(await run(() => w.addEntry(180, 'lb', july, 'j-a'))).toBe(false);
-    expect(wr.stored().map((e) => e.journeyId)).toEqual(['j-b']);
+    expect(await run(() => w.addEntry(180, 'lb', local(START, 8), 'j-a'))).toBe(true);
+    expect(wr.stored().map((e) => e.journeyId)).toEqual(['j-a']);
+    expect(w.lastFailure()).toMatch(/before this Journey began/);
   });
 
   it('legacy unowned weigh-ins are not part of a Journey and stay untouched and editable', async () => {
@@ -242,7 +243,7 @@ describe('extension history', () => {
     expect(deriveJourneyTimeline({ journey: parseJourney(long)!, weights: [], photos: [], today: '2026-03-01' }).some((i) => i.kind === 'extended')).toBe(false);
   });
 
-  it('round-trips through storage; a malformed entry is dropped on its own, never repaired', async () => {
+  it('round-trips through storage; a malformed entry is left out on its own, never repaired, and kept on disk', async () => {
     const good = { id: 'extension_1', extendedAt: local('2026-11-05', 9).toISOString(), previousPlannedEndDate: '2026-11-27', newPlannedEndDate: '2026-12-27' };
     const stored = {
       ...journey(),
@@ -253,7 +254,7 @@ describe('extension history', () => {
     const [loaded] = await asyncStorageJourneyRepository.getJourneys();
     expect(loaded.extensions).toEqual([good]);
     await asyncStorageJourneyRepository.saveJourneys([loaded]);
-    expect(JSON.parse((await AsyncStorage.getItem(JourneyKeys.journeys))!)[0].extensions).toEqual([good]);
+    expect(JSON.parse((await AsyncStorage.getItem(JourneyKeys.journeys))!)[0]).toEqual(stored);
     expect((await AsyncStorage.getAllKeys()).filter((k) => /timeline|extension/i.test(k))).toEqual([]);
   });
 

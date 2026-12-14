@@ -169,14 +169,17 @@ export function parseRoutineStatus(value: unknown, logDate: LogDate): RoutineDay
  * How one routine's day reads, combining the plan with the answer.
  *
  * `not-scheduled` is not a judgement — it means the user's own schedule does
- * not cover this day, so there is nothing to answer.
+ * not cover this day, so there is nothing to answer. `unknown` means an answer
+ * may be stored but could not be read: it is never shown as unanswered,
+ * because that invites recording the same dose twice.
  */
-export type RoutineDayMark = 'taken' | 'skipped' | 'unconfirmed' | 'not-scheduled';
+export type RoutineDayMark = 'taken' | 'skipped' | 'unconfirmed' | 'unknown' | 'not-scheduled';
 
 const MARK_LABELS: Record<RoutineDayMark, string> = {
   taken: 'Taken',
   skipped: 'Skipped',
   unconfirmed: 'No response',
+  unknown: "Couldn't load",
   'not-scheduled': 'Not scheduled',
 };
 
@@ -195,6 +198,7 @@ const MARK_SYMBOLS: Record<RoutineDayMark, string> = {
   taken: '✓',
   skipped: '–',
   unconfirmed: '○',
+  unknown: '?',
   'not-scheduled': '',
 };
 
@@ -215,8 +219,11 @@ export function routineDayMark(input: {
   startDate?: LogDate;
   logDate: LogDate;
   status?: RoutineDayStatus;
+  /** An answer for this day may be stored but could not be read. */
+  unknown?: boolean;
 }): RoutineDayMark {
   if (input.status) return input.status.state;
+  if (input.unknown) return 'unknown';
   return isScheduledOn(input.schedule, input.logDate, input.startDate)
     ? 'unconfirmed'
     : 'not-scheduled';
@@ -237,4 +244,30 @@ export function statusFor(
   logDate: LogDate,
 ): RoutineDayStatus | undefined {
   return statuses.find((status) => status.setupId === setupId && status.logDate === logDate);
+}
+
+/* ── answers that could not be read ─────────────────────────────────── */
+
+/**
+ * Which days' answers are unknown. A day maps to the routines affected, or to
+ * `'all'` when none of it could be read. `everything` when even the list of
+ * days could not be.
+ */
+export type UnknownAnswers = {
+  everything: boolean;
+  days: ReadonlyMap<LogDate, 'all' | ReadonlySet<string>>;
+};
+
+export const NO_UNKNOWN_ANSWERS: UnknownAnswers = { everything: false, days: new Map() };
+
+/** What a day's held records leave unknown. `null` when the whole day was unreadable. */
+export function unknownFromHeld(held: readonly unknown[] | null): 'all' | ReadonlySet<string> {
+  if (held === null) return 'all';
+  const setups = held.map((value) => (isRecord(value) ? value.setupId : undefined));
+  return setups.every(isNonEmptyString) ? new Set(setups) : 'all';
+}
+
+export function isAnswerUnknown(unknown: UnknownAnswers, setupId: string, logDate: LogDate): boolean {
+  const day = unknown.days.get(logDate);
+  return unknown.everything || day === 'all' || (day !== undefined && day.has(setupId));
 }

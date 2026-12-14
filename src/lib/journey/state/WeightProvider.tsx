@@ -4,7 +4,7 @@
  * Every change goes through a `SafeList`, so state only ever shows what is
  * stored, and every mutation resolves a boolean that is `true` only when the
  * write reached storage — a caller must never confirm a weigh-in that was not
- * saved.
+ * saved. `lastFailure` says why one was not.
  *
  * Mounted at the root with `JourneyProvider` (6.5): the Journey tab, the
  * start flow and the Journey summary route all read the same history.
@@ -12,13 +12,17 @@
  * Deliberately exposes no chart, trend, delta or goal API. `current` is the
  * newest entry, derived on every change and never stored.
  *
- * **Journey boundary (6.7 correction).** A Journey-owned weigh-in may not be
- * dated before its Journey's start day. `WeightProvider` sits *above*
- * `JourneyProvider`, so the Journey registers a start-date lookup here
- * (`setJourneyStarts`) and every add, edit and restore of a Journey-owned
- * entry is checked against it — whatever screen or code makes the call.
- * Unowned legacy entries are never checked; an id the lookup does not know
- * (a Journey being created this instant) is not blocked.
+ * **Whose weigh-in it is.** A weigh-in that belongs to a Journey may be added,
+ * changed or deleted only while that Journey is **known, active, and began on
+ * or before its date**. `WeightProvider` sits *above* `JourneyProvider`, so
+ * the Journey registers a lookup here (`setJourneyLookup`), and it is asked
+ * inside every such change, against what is stored at that moment. A Journey
+ * that cannot be read answers nothing, so the change is refused.
+ *
+ * The one exception is a Journey's first weigh-in, written before the Journey
+ * exists. Only `startJourney` does that, through `putFirstEntry`. Weigh-ins
+ * with no `journeyId` (from before 6.5) belong to no Journey and are not
+ * checked.
  */
 
 import {
@@ -31,8 +35,9 @@ import {
   useState,
   type PropsWithChildren,
 } from 'react';
-import { createSafeList } from '../../daily/safeList';
+import { RefusedError, createSafeList, failureMessage } from '../../daily/safeList';
 import { asyncStorageWeightRepository } from '../data/asyncStorageRepository';
+import { JOURNEY_RECORDS } from '../data/keys';
 import type { WeightRepository } from '../data/WeightRepository';
 import {
   addWeightEntry,
@@ -42,8 +47,7 @@ import {
   updateWeightEntry,
   type WeightEntryChanges,
 } from '../model/entries';
-import type { LogDate } from '../../daily/dates';
-import { isWithinJourneyStart } from '../model/journeys';
+import { isWithinJourneyStart, type Journey } from '../model/journeys';
 import { DEFAULT_WEIGHT_PREFERENCES, type WeightEntry, type WeightPreferences, type WeightUnit } from '../model/types';
 
 export type WeightState = {
@@ -56,6 +60,8 @@ export type WeightState = {
   error: string | null;
   /** The history could not be read. `entries` is empty because it is unknown, not because there is none. */
   loadFailed: boolean;
+  /** Some stored weigh-ins are kept but not shown — see `lib/daily/storage.ts`. */
+  someHeld: boolean;
 };
 
 export type WeightContextValue = WeightState & {
@@ -75,13 +81,24 @@ export type WeightContextValue = WeightState & {
   restoreEntry: (entry: WeightEntry) => Promise<boolean>;
   /** Changes display only; stored entries are never rewritten. */
   setUnit: (unit: WeightUnit) => Promise<boolean>;
-  /** Registered by `JourneyProvider`: a Journey's start day, or `null` if unknown. */
-  setJourneyStarts: (lookup: JourneyStartLookup) => void;
+  /** Why the last change did not go through, in words for the person. */
+  lastFailure: () => string | null;
+  /** Registered by `JourneyProvider`. */
+  setJourneyLookup: (lookup: JourneyLookup) => void;
+  /**
+   * **For `startJourney` only**, which already holds `JOURNEY_RECORDS`: writes
+   * the first weigh-in of a Journey that does not exist yet, in place of any
+   * that earlier attempts left behind. Rejects if it was not stored.
+   */
+  putFirstEntry: (entry: WeightEntry, replaces: ReadonlySet<string>) => Promise<void>;
+  /** Takes it back again when the Journey could not be stored. */
+  dropFirstEntry: (id: string) => Promise<void>;
 };
 
-export type JourneyStartLookup = (journeyId: string) => LogDate | null;
+/** Reads one stored Journey. Called while `JOURNEY_RECORDS` is held. */
+export type JourneyLookup = (journeyId: string) => Promise<Journey | null>;
 
-const NO_STARTS: JourneyStartLookup = () => null;
+const NO_JOURNEYS: JourneyLookup = async () => null;
 
 const WeightContext = createContext<WeightContextValue | null>(null);
 
@@ -90,35 +107,58 @@ type Props = PropsWithChildren<{
   repository?: WeightRepository;
 }>;
 
+function stillThere(entries: readonly WeightEntry[], id: string): WeightEntry {
+  const entry = entries.find((candidate) => candidate.id === id);
+  if (!entry) throw new RefusedError('That weigh-in is no longer there. Nothing was changed.');
+  return entry;
+}
+
 export function WeightProvider({ children, repository = asyncStorageWeightRepository }: Props) {
   const [status, setStatus] = useState<WeightState['status']>('loading');
   const [entries, setEntries] = useState<WeightEntry[]>([]);
   const [preferences, setPreferences] = useState<WeightPreferences>(DEFAULT_WEIGHT_PREFERENCES);
   const [error, setError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [someHeld, setSomeHeld] = useState(false);
 
   const list = useMemo(
-    () => createSafeList(repository.getEntries, repository.saveEntries),
+    () => createSafeList(JOURNEY_RECORDS, repository.getEntries, repository.saveEntries),
     [repository],
   );
   const mounted = useRef(true);
-  const startsRef = useRef<JourneyStartLookup>(NO_STARTS);
-  const setJourneyStarts = useCallback((lookup: JourneyStartLookup) => {
-    startsRef.current = lookup;
+  const failure = useRef<string | null>(null);
+  const lastFailure = useCallback(() => failure.current, []);
+  const lookup = useRef<JourneyLookup>(NO_JOURNEYS);
+  const setJourneyLookup = useCallback((next: JourneyLookup) => {
+    lookup.current = next;
   }, []);
-  /** `false` for a Journey-owned entry dated before its Journey's start day. */
-  const withinJourney = useCallback((entry: WeightEntry) => {
-    if (!entry.journeyId) return true;
-    const start = startsRef.current(entry.journeyId);
-    return start === null || isWithinJourneyStart(entry.loggedAt, start);
+
+  /** Shows what is stored, if that is known. */
+  const show = useCallback(() => {
+    const known = list.peek();
+    if (known === null || !mounted.current) return;
+    setEntries(known);
+    setSomeHeld(list.held().length > 0);
+    setLoadFailed(false);
+  }, [list]);
+
+  /** Throws unless `entry` may be written, or taken away, as it stands. */
+  const requireOwner = useCallback(async (entry: WeightEntry) => {
+    if (!entry.journeyId) return;
+    const journey = await lookup.current(entry.journeyId);
+    if (!journey) throw new RefusedError("VITA can't find the Journey this belongs to. Nothing was changed.");
+    if (journey.status !== 'active') throw new RefusedError('That Journey is finished, so its weigh-ins stay as they are.');
+    if (!isWithinJourneyStart(entry.loggedAt, journey.startDate)) {
+      throw new RefusedError('That date is before this Journey began. Nothing was changed.');
+    }
   }, []);
+
   const reload = useCallback(async () => {
     setStatus('loading');
     try {
       await list.load();
       if (!mounted.current) return;
-      setEntries(list.peek() ?? []);
-      setLoadFailed(false);
+      show();
       setError(null);
     } catch {
       if (!mounted.current) return;
@@ -127,7 +167,7 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
     } finally {
       if (mounted.current) setStatus('ready');
     }
-  }, [list]);
+  }, [list, show]);
 
   useEffect(() => {
     mounted.current = true;
@@ -145,53 +185,82 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
   }, [reload, repository]);
 
   const commit = useCallback(
-    async (mutate: (current: WeightEntry[]) => WeightEntry[] | null): Promise<boolean> => {
+    async (change: (current: WeightEntry[]) => Promise<WeightEntry[]>): Promise<boolean> => {
       try {
-        const next = await list.update(mutate);
-        if (next === null) return false;
-        setEntries(next);
-        setLoadFailed(false);
+        await list.update(change);
         setError(null);
         return true;
-      } catch {
-        setError("We couldn't save that. Nothing was changed.");
+      } catch (error) {
+        failure.current = failureMessage(error, "We couldn't save that. Nothing was changed.");
+        setError(failure.current);
         return false;
+      } finally {
+        show();
       }
     },
-    [list],
+    [list, show],
   );
 
   const addEntry = useCallback(
     (weight: number, unit: WeightUnit, loggedAt?: Date, journeyId?: string) => {
       // Built before awaiting, so an invalid weight throws to the caller at once.
       const entry = createWeightEntry({ weight, unit, loggedAt, journeyId });
-      return commit((current) => (withinJourney(entry) ? addWeightEntry(current, entry) : null));
+      return commit(async (current) => {
+        await requireOwner(entry);
+        return addWeightEntry(current, entry);
+      });
     },
-    [commit, withinJourney],
+    [commit, requireOwner],
   );
 
   const updateEntry = useCallback(
     (id: string, changes: WeightEntryChanges) =>
-      commit((current) => {
-        if (!current.some((entry) => entry.id === id)) return null;
+      commit(async (current) => {
+        await requireOwner(stillThere(current, id));
         const next = updateWeightEntry(current, id, changes);
-        return withinJourney(next.find((entry) => entry.id === id)!) ? next : null;
+        await requireOwner(stillThere(next, id));
+        return next;
       }),
-    [commit, withinJourney],
+    [commit, requireOwner],
   );
 
   const removeEntry = useCallback(
     (id: string) =>
-      commit((current) => (current.some((entry) => entry.id === id) ? removeWeightEntry(current, id) : null)),
-    [commit],
+      commit(async (current) => {
+        await requireOwner(stillThere(current, id));
+        return removeWeightEntry(current, id);
+      }),
+    [commit, requireOwner],
   );
 
   const restoreEntry = useCallback(
     (entry: WeightEntry) =>
-      commit((current) =>
-        current.some((existing) => existing.id === entry.id) || !withinJourney(entry) ? null : addWeightEntry(current, entry),
-      ),
-    [commit, withinJourney],
+      commit(async (current) => {
+        if (current.some((existing) => existing.id === entry.id)) throw new RefusedError('That entry is already there.');
+        await requireOwner(entry);
+        return addWeightEntry(current, entry);
+      }),
+    [commit, requireOwner],
+  );
+
+  const changeFirst = useCallback(
+    async (change: (current: WeightEntry[]) => WeightEntry[]) => {
+      try {
+        await list.updateNow(change);
+      } finally {
+        show();
+      }
+    },
+    [list, show],
+  );
+  const putFirstEntry = useCallback(
+    (entry: WeightEntry, replaces: ReadonlySet<string>) =>
+      changeFirst((current) => addWeightEntry(current.filter((other) => !replaces.has(other.id)), entry)),
+    [changeFirst],
+  );
+  const dropFirstEntry = useCallback(
+    (id: string) => changeFirst((current) => removeWeightEntry(current, id)),
+    [changeFirst],
   );
 
   const setUnit = useCallback(
@@ -202,7 +271,8 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
         setPreferences(next);
         return true;
       } catch {
-        setError("We couldn't save your unit preference.");
+        failure.current = "We couldn't save your unit preference.";
+        setError(failure.current);
         return false;
       }
     },
@@ -217,15 +287,36 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
       unit: preferences.unit,
       error,
       loadFailed,
+      someHeld,
       reload,
       addEntry,
       updateEntry,
       removeEntry,
       restoreEntry,
       setUnit,
-      setJourneyStarts,
+      lastFailure,
+      setJourneyLookup,
+      putFirstEntry,
+      dropFirstEntry,
     }),
-    [status, entries, preferences.unit, error, loadFailed, reload, addEntry, updateEntry, removeEntry, restoreEntry, setUnit, setJourneyStarts],
+    [
+      status,
+      entries,
+      preferences.unit,
+      error,
+      loadFailed,
+      someHeld,
+      reload,
+      addEntry,
+      updateEntry,
+      removeEntry,
+      restoreEntry,
+      setUnit,
+      lastFailure,
+      setJourneyLookup,
+      putFirstEntry,
+      dropFirstEntry,
+    ],
   );
 
   return <WeightContext.Provider value={value}>{children}</WeightContext.Provider>;

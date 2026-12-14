@@ -229,7 +229,7 @@ describe('goal', () => {
     expect(await repo.getGoal()).toEqual({ amount: 8, unit: 'cup' });
   });
 
-  it('falls back to null on a malformed goal instead of guessing', async () => {
+  it('reports a malformed goal as unreadable — never as none, which would let it be replaced', async () => {
     for (const bad of [
       { amount: 'lots', unit: 'floz' },
       { amount: 64 },
@@ -242,7 +242,9 @@ describe('goal', () => {
       null,
     ]) {
       await AsyncStorage.setItem(WaterKeys.goal, JSON.stringify(bad));
-      expect(await repo.getGoal()).toBeNull();
+      await expect(repo.getGoal()).rejects.toThrow('Stored data could not be read');
+      await expect(repo.saveGoal({ amount: 64, unit: 'floz' })).rejects.toThrow('Stored data could not be read');
+      expect(await AsyncStorage.getItem(WaterKeys.goal)).toBe(JSON.stringify(bad));
     }
   });
 

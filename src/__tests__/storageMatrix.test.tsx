@@ -138,7 +138,7 @@ const COLLECTIONS: Record<string, Collection> = {
   'custom peptides': {
     key: 'vita:v1:peptides:customdefs',
     existing: () => ['a', 'b'].map((id) => ({ id, name: id, classification: 'custom', origin: 'user' })),
-    add: (app) => app.peptides.createCustomDefinition('Another'),
+    add: (app) => app.peptides.createCustomDefinition(`Another ${Math.random()}`),
     shown: (app) => app.peptides.customDefinitions.length,
     loadFailed: (app) => app.peptides.loadFailed,
     reload: (app) => app.peptides.reload(),
@@ -236,9 +236,12 @@ describe.each(Object.entries(COLLECTIONS))('%s', (_name, collection) => {
   });
 
   it.each([
-    ['unparseable', (value: unknown[]) => JSON.stringify(value).slice(0, -2)],
-    ['the wrong shape', (value: unknown[]) => JSON.stringify({ records: value })],
-  ])('leaves %s data exactly as it is', async (_kind, damage) => {
+    ['unparseable data', (value: unknown[]) => JSON.stringify(value).slice(0, -2)],
+    ['an object', (value: unknown[]) => JSON.stringify({ records: value })],
+    ['a stored null', () => 'null'],
+    ['a string', () => '"records"'],
+    ['a number', () => '7'],
+  ])('leaves %s exactly as it is', async (_kind, damage) => {
     const before = await seed(damage(existing()));
     const { app } = await launch();
     expect(loadFailed(app())).toBe(true);
@@ -339,14 +342,15 @@ describe('Journeys', () => {
     expect(await stored(WEIGHT)).toHaveLength(3);
   });
 
-  it('keeps a second active Journey it does not show, through finishing and starting again', async () => {
+  it('keeps a second active Journey it does not show, and starts none while it is unresolved', async () => {
     const older: Journey = { ...active, id: 'older', createdAt: '2026-01-01T00:00:00.000Z' };
     await put(JOURNEYS, [active, older]);
     const { app } = await launch();
     expect(app().journeys.active?.id).toBe('j1');
     expect(await run(() => app().journeys.finishJourney('j1'))).toBe(true);
-    expect(await run(() => start(app()))).not.toBeNull();
-    expect((await stored(JOURNEYS)).map((journey) => journey.id)).toContain('older');
+    expect(app().journeys.active).toBeNull();
+    expect(await run(() => start(app()))).toBeNull();
+    expect((await stored(JOURNEYS)).map((journey) => journey.id)).toEqual(['j1', 'older']);
   });
 });
 

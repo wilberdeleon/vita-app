@@ -7,12 +7,12 @@
  */
 
 import { isNonEmptyString, isRecord } from '../../daily/guards';
-import { readRecords, saveRecords, sortUniqueWith } from '../../daily/storage';
+import { readRecords, saveRecords, type HeldListener, type RecordRules } from '../../daily/storage';
 import { JourneyKeys } from '../data/keys';
 import { PHOTO_FILE_PATTERN, type ProgressPhoto } from './model';
 
 export interface PhotoRepository {
-  getPhotos(): Promise<ProgressPhoto[]>;
+  getPhotos(onHeld?: HeldListener): Promise<ProgressPhoto[]>;
   savePhotos(photos: readonly ProgressPhoto[]): Promise<void>;
 }
 
@@ -26,9 +26,9 @@ export function parsePhoto(value: unknown): ProgressPhoto | null {
   return { id, journeyId, file, takenAt, createdAt };
 }
 
-const sortPhotos = sortUniqueWith(parsePhoto);
+const RULES: RecordRules<ProgressPhoto> = { parse: parsePhoto };
 
 export const asyncStoragePhotoRepository: PhotoRepository = {
-  getPhotos: () => readRecords(JourneyKeys.photos, sortPhotos),
-  savePhotos: (photos) => saveRecords(JourneyKeys.photos, photos, sortPhotos),
+  getPhotos: (onHeld) => readRecords(JourneyKeys.photos, RULES, onHeld),
+  savePhotos: (photos) => saveRecords(JourneyKeys.photos, photos, RULES),
 };

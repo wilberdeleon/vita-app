@@ -18,7 +18,7 @@ import { PHOTO_FILE_PATTERN } from './model';
 export interface PhotoFileStore {
   /** Copies a picked/captured image into owned storage at `file`. */
   copyIn(sourceUri: string, file: string): Promise<void>;
-  /** Deletes an owned file. Refuses anything outside the photo folder. */
+  /** Deletes an owned file, and rejects if it is still there afterwards. Refuses anything outside the photo folder. */
   remove(file: string): Promise<void>;
   /** The URI to render an owned file. */
   uriFor(file: string): string;
@@ -43,6 +43,7 @@ export const documentPhotoFileStore: PhotoFileStore = {
     assertOwned(file);
     const target = new File(Paths.document, ROOT, file);
     if (target.exists) target.delete();
+    if (new File(Paths.document, ROOT, file).exists) throw new Error('The photo file is still there.');
   },
 
   uriFor(file) {

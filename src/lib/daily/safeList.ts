@@ -1,64 +1,145 @@
 /**
- * One stored list, changed one step at a time.
+ * Changing stored records without losing any.
  *
- * Every provider that owns health records goes through this, because each had
- * the same three ways to lose them: saving before the load finished, saving
- * after the load failed, and two saves overlapping. Here a change is applied
- * only to a list that was actually read, changes run strictly in order, and
- * nothing is reported as changed until it is stored.
+ * Every provider that owns health records changes them through here, because
+ * each had the same ways to lose them: saving before the load finished,
+ * saving after the load failed, two saves overlapping, and a copy of the
+ * provider that was already replaced finishing its save late.
+ *
+ * So a change belongs to the **stored records**, not to whoever asked for it.
+ * Everything that touches the same ones waits in one queue shared by the whole
+ * app, and each change starts by reading what is stored right now. Nothing is
+ * applied to a remembered copy, and nothing is reported as changed until it is
+ * stored.
+ *
+ * Records that must change together share one lock (see `JOURNEY_RECORDS` and
+ * `PEPTIDE_HISTORY`), so no task ever needs two and none can deadlock. A task
+ * that already holds its lock must use the `…Now` methods.
  */
+
+import { RecordConflictError, type HeldListener } from './storage';
+
+const queues = new Map<string, Promise<unknown>>();
+
+/** Runs `task` when every earlier task on the same `records` has finished, failed ones included. */
+export function exclusive<R>(records: string, task: () => Promise<R>): Promise<R> {
+  const run = (queues.get(records) ?? Promise.resolve()).then(task);
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  queues.set(records, settled);
+  void settled.then(() => {
+    if (queues.get(records) === settled) queues.delete(records);
+  });
+  return run;
+}
+
+/** A change that was turned down before anything was written. The message is for the person. */
+export class RefusedError extends Error {}
+
+/** Two records had to change together; one did, and it could not be changed back. */
+export class UnfinishedError extends Error {
+  constructor() {
+    super("VITA couldn't finish that, and some of it may have been saved. Trying again will finish it.");
+  }
+}
+
+/** A save failed. `unchanged` only when storage was read again and still holds what it did. */
+export class SaveFailedError extends Error {
+  constructor(readonly unchanged: boolean) {
+    super('save failed');
+  }
+}
+
+/** What to tell the person. `unchanged` is said only when that is known. */
+export function failureMessage(error: unknown, unchanged: string): string {
+  if (error instanceof RefusedError || error instanceof UnfinishedError) return error.message;
+  if (error instanceof RecordConflictError) {
+    return "VITA has two different saved versions of this, so it can't be changed yet. Both have been kept.";
+  }
+  if (error instanceof SaveFailedError && !error.unchanged) {
+    return "VITA can't tell whether that was saved. Check before you try again.";
+  }
+  return unchanged;
+}
+
+/** Shown beside records when others of the same kind are held. */
+export const SOME_HELD = "Some saved records can't be shown. VITA has kept them on this device.";
+
+/**
+ * Undoes the first half of a change after its second half failed, then throws:
+ * the original error if that worked, `UnfinishedError` if it did not.
+ */
+export async function undoAndThrow(error: unknown, undo: () => Promise<unknown>): Promise<never> {
+  try {
+    await undo();
+  } catch {
+    throw new UnfinishedError();
+  }
+  throw error;
+}
+
+type Change<T> = (current: T[]) => T[] | null | Promise<T[] | null>;
 
 export type SafeList<T> = {
   /** Reads from storage. Rejects if it cannot. */
   load(): Promise<T[]>;
-  /** The list as last stored, reading it if it is not known yet. Rejects if it cannot. */
-  current(): Promise<T[]>;
-  /** The list as last stored, or `null` if it has not been read. */
+  /** The list as last read or stored, or `null` if that is not known. For display; never a basis for a change. */
   peek(): T[] | null;
+  /** Stored records that were held when the list was last read. */
+  held(): readonly unknown[];
   /**
-   * Applies a change and stores it. Resolves the stored list, or `null` when
-   * `change` declined by returning `null`. Rejects, with storage as it was,
-   * if the list could not be read or saved.
+   * Applies a change to what is stored now, and stores it. Resolves the stored
+   * list, or `null` when `change` declined by returning `null`. Rejects if the
+   * list could not be read or saved, or `change` threw.
    */
-  update(change: (current: T[]) => T[] | null): Promise<T[] | null>;
+  update(change: Change<T>): Promise<T[] | null>;
+  /** `load` and `update` for a task that already holds the lock. */
+  loadNow(): Promise<T[]>;
+  updateNow(change: Change<T>): Promise<T[] | null>;
 };
 
 export function createSafeList<T>(
-  read: () => Promise<readonly T[]>,
+  records: string,
+  read: (onHeld: HeldListener) => Promise<readonly T[]>,
   write: (next: T[]) => Promise<void>,
 ): SafeList<T> {
   let known: T[] | null = null;
-  let last: Promise<unknown> = Promise.resolve();
+  let held: readonly unknown[] = [];
 
-  function inOrder<R>(task: () => Promise<R>): Promise<R> {
-    const run = last.then(task);
-    last = run.catch(() => undefined);
-    return run;
+  async function loadNow(): Promise<T[]> {
+    known = null;
+    let found: readonly unknown[] = [];
+    const list = [...(await read((unusable) => (found = unusable)))];
+    held = found;
+    known = list;
+    return list;
   }
 
-  async function readNow(): Promise<T[]> {
-    known = null;
-    known = [...(await read())];
-    return known;
+  async function updateNow(change: Change<T>): Promise<T[] | null> {
+    const current = await loadNow();
+    const before = JSON.stringify(current);
+    const next = await change(current);
+    if (next === null) return null;
+    try {
+      await write(next);
+    } catch (error) {
+      if (error instanceof RecordConflictError) throw error;
+      // A rejected write may still have landed, so ask.
+      const after = await loadNow().catch(() => null);
+      throw new SaveFailedError(JSON.stringify(after) === before);
+    }
+    known = next;
+    return next;
   }
 
   return {
-    load: () => inOrder(readNow),
-    current: () => inOrder(async () => known ?? (await readNow())),
+    load: () => exclusive(records, loadNow),
     peek: () => known,
-    update: (change) =>
-      inOrder(async () => {
-        const next = change(known ?? (await readNow()));
-        if (next === null) return null;
-        try {
-          await write(next);
-        } catch (error) {
-          // Whether a failed write landed is unknowable, so ask storage next time.
-          known = null;
-          throw error;
-        }
-        known = next;
-        return next;
-      }),
+    held: () => held,
+    update: (change) => exclusive(records, () => updateNow(change)),
+    loadNow,
+    updateNow,
   };
 }

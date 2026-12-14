@@ -39,7 +39,7 @@ export type ResolvedSetup = {
 /** A routine that the user's own schedule covers today, with their answer. */
 export type TodayRoutine = ResolvedSetup & {
   status?: RoutineDayStatus;
-  /** `taken`, `skipped`, or `unconfirmed` — never a judgement. */
+  /** `taken`, `skipped`, `unconfirmed` — never a judgement — or `unknown` when the answer could not be read. */
   mark: RoutineDayMark;
 };
 
@@ -120,7 +120,7 @@ function resolve(
 }
 
 export function usePeptides(): PeptidesView {
-  const { status, setups, customDefinitions, error, loadFailed, findDefinition, routineStatuses, today } =
+  const { status, setups, customDefinitions, error, loadFailed, findDefinition, routineStatuses, isAnswerUnknown, today } =
     usePeptideContext();
 
   return useMemo(() => {
@@ -142,6 +142,7 @@ export function usePeptides(): PeptidesView {
             startDate: item.setup.startDate,
             logDate: today,
             status: dayStatus,
+            unknown: isAnswerUnknown(item.setup.id, today),
           }),
         };
       });
@@ -170,7 +171,7 @@ export function usePeptides(): PeptidesView {
     };
     // `customDefinitions` participates because `findDefinition` reads it
     // through a ref, so the identity of that callback never changes.
-  }, [status, setups, customDefinitions, error, loadFailed, findDefinition, routineStatuses, today]);
+  }, [status, setups, customDefinitions, error, loadFailed, findDefinition, routineStatuses, isAnswerUnknown, today]);
 }
 
 /** One setup by id, resolved. `null` while loading or if it no longer exists. */

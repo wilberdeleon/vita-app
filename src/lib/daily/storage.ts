@@ -6,16 +6,19 @@
  * "the read failed" are three different answers, and confusing them is how a
  * new entry once replaced a whole history.
  *
- *   never written          → `null` / no records
- *   stored, not readable   → throws `UnreadableDataError`
+ *   never written          → `undefined` / no records
+ *   stored, not readable   → throws `UnreadableDataError` (a stored `null` included)
  *   storage itself failed  → throws whatever AsyncStorage threw
- *   some records invalid   → valid ones returned, the others *held*
+ *   some records unusable  → usable ones returned, the others *held*
  *
- * Held records are kept on disk by every save, so dropping one from view never
- * deletes it.
+ * Held records are kept on disk by every save. They are never shown as
+ * ordinary records, and nothing that shares an id with one can be changed or
+ * deleted: which of the two was meant is not VITA's to guess, and deleting
+ * one would let the other appear in its place.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isRecord } from './guards';
 
 /** Something is stored under `key`, but not in a form VITA can read. Never carries the contents. */
 export class UnreadableDataError extends Error {
@@ -25,10 +28,18 @@ export class UnreadableDataError extends Error {
   }
 }
 
-/** `null` only for a key that was never written. Throws if the value is not readable. */
+/** The change touched a record whose id a held record shares. Nothing was written. */
+export class RecordConflictError extends Error {
+  constructor(readonly key: string) {
+    super(`More than one stored record has this id: ${key}`);
+    this.name = 'RecordConflictError';
+  }
+}
+
+/** `undefined` only for a key that was never written. Throws if the value is not readable. */
 export async function readJson(key: string): Promise<unknown> {
   const raw = await AsyncStorage.getItem(key);
-  if (raw === null) return null;
+  if (raw === null) return undefined;
   try {
     return JSON.parse(raw) as unknown;
   } catch {
@@ -44,7 +55,7 @@ export async function readPreference(key: string): Promise<unknown> {
   try {
     return await readJson(key);
   } catch (error) {
-    if (error instanceof UnreadableDataError) return null;
+    if (error instanceof UnreadableDataError) return undefined;
     throw error;
   }
 }
@@ -61,74 +72,130 @@ export async function allKeys(): Promise<readonly string[]> {
   return AsyncStorage.getAllKeys();
 }
 
-/** A stored list, split into what VITA can use and what it must only keep. */
-export type SortedRecords<T> = { records: T[]; held: unknown[] };
-export type RecordSorter<T> = (stored: readonly unknown[]) => SortedRecords<T>;
+/** How one stored list is read. */
+export type RecordRules<T> = {
+  /** `null` for a record VITA cannot use. */
+  parse: (value: unknown) => T | null;
+  /** The field that edits and deletes find a record by. Defaults to `id`. */
+  idField?: string;
+  /** Hold every version of a contradicted record, for a fact where showing the wrong one would mislead. */
+  holdAllVersions?: boolean;
+  /** Usable records that must be held anyway. */
+  alsoHold?: (records: readonly T[]) => readonly T[];
+  /** Removes what must not be kept from a stored record before any of it is carried forward. */
+  strip?: (raw: Record<string, unknown>) => unknown;
+};
 
-/** The usual sorter: whatever `parse` refuses is held. */
-export function sortWith<T>(parse: (value: unknown) => T | null): RecordSorter<T> {
-  return (stored) => {
-    const records: T[] = [];
-    const held: unknown[] = [];
-    for (const candidate of stored) {
-      const record = parse(candidate);
-      if (record === null) held.push(candidate);
-      else records.push(record);
-    }
-    return { records, held };
+/** Told what was held, as stored. */
+export type HeldListener = (held: readonly unknown[]) => void;
+
+type Stored<T> = { id: unknown; raw: unknown; record: T };
+type OpenedList<T> = { usable: Stored<T>[]; held: unknown[]; heldIds: Set<unknown> };
+
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const idIn = (value: unknown, field: string) => (isRecord(value) ? value[field] : undefined);
+
+function sortStored<T>(stored: readonly unknown[], rules: RecordRules<T>): OpenedList<T> {
+  const field = rules.idField ?? 'id';
+  let usable: Stored<T>[] = [];
+  const held: unknown[] = [];
+  for (const raw of stored) {
+    const record = rules.parse(raw);
+    const id = idIn(raw, field);
+    const first = record === null ? undefined : usable.find((other) => other.id === id);
+    // An exact copy holds nothing new.
+    if (first && same(first.raw, raw)) continue;
+    if (record === null || first) held.push(raw);
+    else usable.push({ id, raw, record });
+  }
+
+  const hold = (unwanted: (item: Stored<T>) => boolean) => {
+    held.push(...usable.filter(unwanted).map((item) => item.raw));
+    usable = usable.filter((item) => !unwanted(item));
   };
+  if (rules.alsoHold) {
+    const extra = new Set(rules.alsoHold(usable.map((item) => item.record)));
+    hold((item) => extra.has(item.record));
+  }
+  const heldIds = new Set<unknown>(held.map((raw) => idIn(raw, field)).filter((id) => id !== undefined));
+  if (rules.holdAllVersions) hold((item) => heldIds.has(item.id));
+  return { usable, held, heldIds };
+}
+
+async function openList<T>(key: string, rules: RecordRules<T>): Promise<OpenedList<T>> {
+  const stored = await readJson(key);
+  if (stored === undefined) return { usable: [], held: [], heldIds: new Set() };
+  if (!Array.isArray(stored)) throw new UnreadableDataError(key);
+  return sortStored(stored, rules);
+}
+
+export async function readRecords<T>(key: string, rules: RecordRules<T>, onHeld?: HeldListener): Promise<T[]> {
+  const { usable, held } = await openList(key, rules);
+  onHeld?.(held);
+  return usable.map((item) => item.record);
 }
 
 /**
- * As `sortWith`, for lists edited by id. A second record with an id already
- * seen would make edit and delete ambiguous, so the first is used and the
- * other held — unless it is an exact copy, which holds nothing new.
+ * `next`, plus whatever in the stored original VITA did not understand.
+ *
+ * `before` is what VITA made of `raw`. A field missing from it is one a later
+ * version, or damage, put there; it is not this save's to drop. A field the
+ * person cleared *is* in `before`, so it stays cleared. Inside a list this
+ * works only where the items have ids.
  */
-export function sortUniqueWith<T extends { id: string }>(parse: (value: unknown) => T | null): RecordSorter<T> {
-  return (stored) => {
-    const seen = new Map<string, string>();
-    const records: T[] = [];
-    const held: unknown[] = [];
-    for (const candidate of stored) {
-      const record = parse(candidate);
-      if (record === null) {
-        held.push(candidate);
-        continue;
-      }
-      const raw = JSON.stringify(candidate);
-      const first = seen.get(record.id);
-      if (first === undefined) {
-        seen.set(record.id, raw);
-        records.push(record);
-      } else if (first !== raw) {
-        held.push(candidate);
-      }
+export function carryForward(raw: unknown, before: unknown, next: unknown): unknown {
+  if (same(before, next)) return raw;
+  if (isRecord(raw) && isRecord(before) && isRecord(next)) {
+    const kept: Record<string, unknown> = { ...next };
+    for (const field of Object.keys(raw)) {
+      if (next[field] !== undefined) kept[field] = carryForward(raw[field], before[field], next[field]);
+      else if (before[field] === undefined) kept[field] = raw[field];
     }
-    return { records, held };
-  };
-}
-
-async function readSorted<T>(key: string, sort: RecordSorter<T>): Promise<SortedRecords<T>> {
-  const stored = await readJson(key);
-  if (stored === null) return { records: [], held: [] };
-  if (!Array.isArray(stored)) throw new UnreadableDataError(key);
-  return sort(stored);
-}
-
-export async function readRecords<T>(key: string, sort: RecordSorter<T>): Promise<T[]> {
-  return (await readSorted(key, sort)).records;
+    return kept;
+  }
+  if (Array.isArray(raw) && Array.isArray(next)) {
+    const known = Array.isArray(before) ? before : [];
+    if (![...known, ...next].every((item) => typeof idIn(item, 'id') === 'string')) return next;
+    const byId = (list: readonly unknown[], id: unknown) => list.find((item) => idIn(item, 'id') === id);
+    const notUnderstood = raw.filter((item) => !byId(known, idIn(item, 'id')));
+    return [
+      ...next.map((item) => {
+        const id = idIn(item, 'id');
+        const was = byId(known, id);
+        return was ? carryForward(byId(raw, id), was, item) : item;
+      }),
+      ...notUnderstood,
+    ];
+  }
+  return next;
 }
 
 /**
  * Replaces the usable records under `key`, keeping any held ones.
  *
  * Reads first, and lets that read's failure stop the save: if what is there
- * cannot be read, it is not VITA's to overwrite. An empty result removes the
- * key, so clearing a list leaves no residue.
+ * cannot be read, it is not VITA's to overwrite. Throws `RecordConflictError`
+ * rather than change a record whose id is contested. An empty result removes
+ * the key, so clearing a list leaves no residue.
+ *
+ * This alone does not protect a change made by someone else since `records`
+ * was read; `SafeList` does, by holding the list from read to write.
  */
-export async function saveRecords<T>(key: string, records: readonly T[], sort: RecordSorter<T>): Promise<void> {
-  const { held } = await readSorted(key, sort);
-  const next = [...records, ...held];
-  if (next.length === 0) await removeKey(key);
-  else await writeJson(key, next);
+export async function saveRecords<T>(key: string, records: readonly T[], rules: RecordRules<T>): Promise<void> {
+  const { usable, held, heldIds } = await openList(key, rules);
+  const field = rules.idField ?? 'id';
+  for (const id of heldIds) {
+    const was = usable.filter((item) => item.id === id).map((item) => item.record);
+    const now = records.filter((record) => idIn(record, field) === id);
+    if (!same(was, now)) throw new RecordConflictError(key);
+  }
+  const next = records.map((record) => {
+    const was = usable.find((item) => item.id === idIn(record, field));
+    if (!was) return record;
+    const raw = rules.strip && isRecord(was.raw) ? rules.strip(was.raw) : was.raw;
+    return carryForward(raw, was.record, record);
+  });
+  const all = [...next, ...held];
+  if (all.length === 0) await removeKey(key);
+  else await writeJson(key, all);
 }

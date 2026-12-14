@@ -40,24 +40,36 @@ export { NAMESPACE, dayKey, dayKeyPrefix, singletonKey, type StorageDomain } fro
 export { isFiniteNumber, isNonEmptyString, isPositiveNumber, isRecord } from './guards';
 
 export {
+  RecordConflictError,
   UnreadableDataError,
   allKeys,
+  carryForward,
   readJson,
   readPreference,
   readRecords,
   removeKey,
   saveRecords,
-  sortUniqueWith,
-  sortWith,
   writeJson,
-  type RecordSorter,
+  type HeldListener,
+  type RecordRules,
 } from './storage';
 
-export { createSafeList, type SafeList } from './safeList';
+export {
+  RefusedError,
+  SOME_HELD,
+  SaveFailedError,
+  UnfinishedError,
+  createSafeList,
+  exclusive,
+  failureMessage,
+  undoAndThrow,
+  type SafeList,
+} from './safeList';
 
 export {
   createDayKeyedStore,
   type DayKeyedStore,
+  type DayProblemListener,
   type DayRecords,
   type RecordParser,
 } from './dayStore';

@@ -9,14 +9,14 @@
  */
 
 import { isNonEmptyString, isRecord } from '../../daily/guards';
-import { readPreference, readRecords, saveRecords, sortUniqueWith, writeJson } from '../../daily/storage';
+import { readPreference, readRecords, saveRecords, writeJson, type RecordRules } from '../../daily/storage';
 import { sortNewestFirst } from '../model/entries';
 import type { WeightEntry, WeightPreferences } from '../model/types';
 import { isValidWeight, isWeightUnit } from '../model/units';
 import type { WeightRepository } from './WeightRepository';
 import { JourneyKeys } from './keys';
 
-/** A stored weigh-in survives only if every field is usable. Unknown fields are dropped. */
+/** A stored weigh-in survives only if every field is usable. Unknown fields are not read, but stay on disk. */
 export function parseWeightEntry(value: unknown): WeightEntry | null {
   if (!isRecord(value)) return null;
   const { id, loggedAt, weightKg, enteredUnit, journeyId } = value;
@@ -34,14 +34,14 @@ function parsePreferences(value: unknown): WeightPreferences | null {
   return { unit: value.unit };
 }
 
-const sortEntries = sortUniqueWith(parseWeightEntry);
+const RULES: RecordRules<WeightEntry> = { parse: parseWeightEntry };
 
 export const asyncStorageWeightRepository: WeightRepository = {
-  async getEntries() {
-    return sortNewestFirst(await readRecords(JourneyKeys.weight, sortEntries));
+  async getEntries(onHeld) {
+    return sortNewestFirst(await readRecords(JourneyKeys.weight, RULES, onHeld));
   },
 
-  saveEntries: (entries) => saveRecords(JourneyKeys.weight, entries, sortEntries),
+  saveEntries: (entries) => saveRecords(JourneyKeys.weight, entries, RULES),
 
   async getPreferences() {
     return parsePreferences(await readPreference(JourneyKeys.preferences));

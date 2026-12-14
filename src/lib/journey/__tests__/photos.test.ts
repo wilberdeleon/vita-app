@@ -10,7 +10,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
 
-const mockFs = { created: [] as string[], copied: [] as { from: string; to: string }[], deleted: [] as string[], existing: new Set<string>() };
+const mockFs = { created: [] as string[], copied: [] as { from: string; to: string }[], deleted: [] as string[], existing: new Set<string>(), locked: false };
 jest.mock('expo-file-system', () => {
   const join = (parts: unknown[]) =>
     parts.map((part) => (typeof part === 'string' ? part : (part as { uri: string }).uri)).join('/');
@@ -36,6 +36,7 @@ jest.mock('expo-file-system', () => {
     }
     delete() {
       mockFs.deleted.push(this.uri);
+      if (!mockFs.locked) mockFs.existing.delete(this.uri);
     }
   }
   return { Directory, File, Paths: { document: { uri: 'file:///doc' } } };
@@ -178,6 +179,12 @@ describe('the owned file store', () => {
     await documentPhotoFileStore.remove('j1/photo_1.jpg');
     await documentPhotoFileStore.remove('j1/photo_gone.jpg');
     expect(mockFs.deleted).toEqual(['file:///doc/journey-photos/j1/photo_1.jpg']);
+
+    // A delete that returns but leaves the file is a failure.
+    mockFs.existing.add('file:///doc/journey-photos/j1/photo_2.jpg');
+    mockFs.locked = true;
+    await expect(documentPhotoFileStore.remove('j1/photo_2.jpg')).rejects.toThrow('still there');
+    mockFs.locked = false;
   });
 
   it.each([

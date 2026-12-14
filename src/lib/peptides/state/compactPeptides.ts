@@ -62,6 +62,7 @@ export function compactPeptidesView(
   }
 
   const unanswered = today.filter((item) => item.mark === 'unconfirmed');
+  const unknown = today.filter((item) => item.mark === 'unknown').length;
   const only = unanswered.length === 1 ? unanswered[0] : null;
 
   const value = isLoading
@@ -70,9 +71,11 @@ export function compactPeptidesView(
       ? isEmpty
         ? 'No routines'
         : 'Nothing scheduled'
-      : unanswered.length === 0
-        ? 'All answered'
-        : `${unanswered.length} scheduled`;
+      : unanswered.length > 0
+        ? `${unanswered.length} scheduled`
+        : unknown > 0
+          ? '—'
+          : 'All answered';
 
   const amount = only?.setup.routineAmount
     ? `${only.setup.routineAmount.authored.amount} ${only.setup.routineAmount.authored.unit}`
@@ -83,9 +86,11 @@ export function compactPeptidesView(
       ? isEmpty && !isLoading
         ? 'Add one to start'
         : null
-      : only
-        ? [only.name, amount].filter(Boolean).join(' · ')
-        : `${today.length} today`;
+      : unknown > 0
+        ? "Couldn't load all"
+        : only
+          ? [only.name, amount].filter(Boolean).join(' · ')
+          : `${today.length} today`;
 
   return {
     value,

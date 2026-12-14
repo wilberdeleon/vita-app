@@ -13,10 +13,16 @@ import { ThemeProvider } from '../theme/ThemeProvider';
 
 const METRICS = { frame: { x: 0, y: 0, width: 402, height: 874 }, insets: { top: 59, left: 0, right: 0, bottom: 34 } };
 
+/** The image files VITA owns. */
 export const copiedPhotos = new Set<string>();
+/** While true, no image file can be deleted. */
+export const photoFiles = { removalFails: false };
 const files = {
   copyIn: async (_source: string, file: string) => void copiedPhotos.add(file),
-  remove: async (file: string) => void copiedPhotos.delete(file),
+  remove: async (file: string) => {
+    if (photoFiles.removalFails) throw new Error('file is locked');
+    copiedPhotos.delete(file);
+  },
   uriFor: (file: string) => `file://${file}`,
 };
 
@@ -37,10 +43,12 @@ export const settle = () =>
     for (let i = 0; i < 40; i += 1) await Promise.resolve();
   });
 
-let tree: ReactTestRenderer | null = null;
+const trees: ReactTestRenderer[] = [];
 
+/** Mounts the app. A second call without `quit` mounts another beside it, over the same storage. */
 export async function launch(screen?: ReactElement) {
   let app!: App;
+  let tree!: ReactTestRenderer;
   function Probe() {
     app = useApp();
     return null;
@@ -69,13 +77,13 @@ export async function launch(screen?: ReactElement) {
       </SafeAreaProvider>,
     );
   });
+  trees.push(tree);
   await settle();
-  return { app: () => app, tree: tree! };
+  return { app: () => app, tree };
 }
 
 export async function quit() {
-  if (tree) await act(async () => tree!.unmount());
-  tree = null;
+  for (const tree of trees.splice(0)) await act(async () => tree.unmount());
 }
 
 type Method = 'getItem' | 'setItem' | 'removeItem';
@@ -94,8 +102,31 @@ export function breakStorage(method: Method, matches: (key: string) => boolean, 
   return repair;
 }
 
+/** Holds the first matching operation until the returned function is called. */
+export function holdStorage(method: Method, matches: (key: string) => boolean) {
+  const mock = AsyncStorage[method] as jest.Mock;
+  const working = mock.getMockImplementation()!;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = false;
+  mock.mockImplementation(async (key: string, ...rest: unknown[]) => {
+    if (held || !matches(key)) return working(key, ...rest);
+    held = true;
+    // A read answers with what was there when it was asked.
+    const answer = method === 'getItem' ? await working(key, ...rest) : undefined;
+    await released;
+    return method === 'getItem' ? answer : working(key, ...rest);
+  });
+  repairs.push(() => {
+    release();
+    mock.mockImplementation(working);
+  });
+  return release;
+}
+
 export function repairStorage() {
   while (repairs.length) repairs.pop()!();
+  photoFiles.removalFails = false;
 }
 
 export const put = (key: string, value: unknown) =>

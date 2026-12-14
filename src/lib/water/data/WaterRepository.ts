@@ -6,11 +6,13 @@
  */
 
 import type { LogDate } from '../../daily/dates';
+import type { DayProblemListener } from '../../daily/dayStore';
+import type { HeldListener } from '../../daily/storage';
 import type { WaterEntry, WaterGoal, WaterPreferences } from '../model/types';
 
 export interface WaterRepository {
   /** One day's drinks. `[]` for a day that was never written. */
-  getEntries(logDate: LogDate): Promise<WaterEntry[]>;
+  getEntries(logDate: LogDate, onHeld?: HeldListener): Promise<WaterEntry[]>;
 
   /** Replaces the day wholesale. Callers pass the full post-mutation array. */
   saveEntries(logDate: LogDate, entries: WaterEntry[]): Promise<void>;
@@ -40,6 +42,6 @@ export interface WaterRepository {
    */
   getRecentDays(
     maxDays: number,
-    onUnreadable?: (logDate: LogDate) => void,
+    onProblem?: DayProblemListener,
   ): Promise<{ logDate: LogDate; entries: WaterEntry[] }[]>;
 }

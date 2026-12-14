@@ -116,7 +116,9 @@ export {
 export {
   ROUTINE_STATES,
   ROUTINE_DAY_STATES,
+  NO_UNKNOWN_ANSWERS,
   createRoutineStatus,
+  isAnswerUnknown,
   isRoutineDayState,
   isRoutineState,
   parseRoutineStatus,
@@ -131,6 +133,7 @@ export {
   type RoutineDayMark,
   type RoutineDayState,
   type RoutineDayStatus,
+  type UnknownAnswers,
 } from './model/routine';
 export { formatLabel, formatLabels } from './model/format';
 export {
@@ -144,6 +147,7 @@ export {
   type UnitConversionResult,
   type VialInputs,
 } from './model/dose';
+export type { PastHistory } from './state/PeptideProvider';
 export { PEPTIDE_DOMAIN, PeptideKeys } from './data/keys';
 export type { PeptideRepository } from './data/PeptideRepository';
 export { asyncStoragePeptideRepository } from './data/asyncStorageRepository';

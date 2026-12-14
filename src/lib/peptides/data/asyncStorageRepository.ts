@@ -19,7 +19,7 @@
 import { createDayKeyedStore } from '../../daily/dayStore';
 import { isValidLogDate } from '../../daily/dates';
 import { isNonEmptyString, isPositiveNumber, isRecord } from '../../daily/guards';
-import { readRecords, saveRecords, sortWith } from '../../daily/storage';
+import { readRecords, saveRecords, type RecordRules } from '../../daily/storage';
 import { parseLogEntry } from '../model/logs';
 import {
   isRoutineState,
@@ -184,8 +184,8 @@ function parseSetup(value: unknown): PeptideSetup | null {
 
 /* ── implementation ─────────────────────────────────────────────────── */
 
-const sortSetups = sortWith(parseSetup);
-const sortDefinitions = sortWith(parseCustomDefinition);
+const SETUPS: RecordRules<PeptideSetup> = { parse: parseSetup };
+const DEFINITIONS: RecordRules<PeptideDefinition> = { parse: parseCustomDefinition };
 
 /**
  * Administrations, day-partitioned on the shared store.
@@ -206,58 +206,63 @@ const logStore = createDayKeyedStore(PEPTIDE_DOMAIN, parseLogEntry);
  * `vita:v1:peptides:routine:log:` — so neither store can enumerate the
  * other's days.
  */
-const routineStatusStore = createDayKeyedStore(ROUTINE_STATUS_DOMAIN, parseRoutineStatus);
+const routineStatusStore = createDayKeyedStore(ROUTINE_STATUS_DOMAIN, parseRoutineStatus, {
+  // One answer per routine per day. Where two disagree, *Taken* and *Skipped*
+  // cannot both be true and VITA shows neither.
+  idField: 'setupId',
+  holdAllVersions: true,
+});
 
 export const asyncStoragePeptideRepository: PeptideRepository = {
-  getSetups() {
-    return readRecords(PeptideKeys.setups, sortSetups);
+  getSetups(onHeld) {
+    return readRecords(PeptideKeys.setups, SETUPS, onHeld);
   },
 
   saveSetups(setups) {
-    return saveRecords(PeptideKeys.setups, setups, sortSetups);
+    return saveRecords(PeptideKeys.setups, setups, SETUPS);
   },
 
-  getCustomDefinitions() {
-    return readRecords(PeptideKeys.customDefinitions, sortDefinitions);
+  getCustomDefinitions(onHeld) {
+    return readRecords(PeptideKeys.customDefinitions, DEFINITIONS, onHeld);
   },
 
   saveCustomDefinitions(definitions) {
-    return saveRecords(PeptideKeys.customDefinitions, definitions, sortDefinitions);
+    return saveRecords(PeptideKeys.customDefinitions, definitions, DEFINITIONS);
   },
 
-  getLogs(logDate) {
-    return logStore.getDay(logDate);
+  getLogs(logDate, onHeld) {
+    return logStore.getDay(logDate, onHeld);
   },
 
   saveLogs(logDate, entries) {
     return logStore.saveDay(logDate, entries);
   },
 
-  async getRecentLogs(maxDays, onUnreadable) {
-    const days = await logStore.getRecentDays(maxDays, onUnreadable);
+  async getRecentLogs(maxDays, onProblem) {
+    const days = await logStore.getRecentDays(maxDays, onProblem);
     return days.flatMap((day) => day.records);
   },
 
-  getRoutineStatuses(logDate) {
-    return routineStatusStore.getDay(logDate);
+  getRoutineStatuses(logDate, onHeld) {
+    return routineStatusStore.getDay(logDate, onHeld);
   },
 
   saveRoutineStatuses(logDate, statuses) {
     return routineStatusStore.saveDay(logDate, statuses);
   },
 
-  async getRecentRoutineStatuses(maxDays, onUnreadable) {
-    const days = await routineStatusStore.getRecentDays(maxDays, onUnreadable);
+  async getRecentRoutineStatuses(maxDays, onProblem) {
+    const days = await routineStatusStore.getRecentDays(maxDays, onProblem);
     return days.flatMap((day) => day.records);
   },
 
-  async getLogsInRange(startDate, endDate) {
-    const days = await logStore.getDaysInRange(startDate, endDate);
+  async getLogsInRange(startDate, endDate, onProblem) {
+    const days = await logStore.getDaysInRange(startDate, endDate, onProblem);
     return days.flatMap((day) => day.records);
   },
 
-  async getRoutineStatusesInRange(startDate, endDate) {
-    const days = await routineStatusStore.getDaysInRange(startDate, endDate);
+  async getRoutineStatusesInRange(startDate, endDate, onProblem) {
+    const days = await routineStatusStore.getDaysInRange(startDate, endDate, onProblem);
     return days.flatMap((day) => day.records);
   },
 

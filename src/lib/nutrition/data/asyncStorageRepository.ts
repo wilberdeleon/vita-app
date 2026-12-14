@@ -11,7 +11,16 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isValidLogDate, type LogDate } from '../../daily/dates';
-import { UnreadableDataError, readJson, readRecords, saveRecords, sortWith } from '../../daily/storage';
+import {
+  UnreadableDataError,
+  carryForward,
+  readJson,
+  readRecords,
+  removeKey,
+  saveRecords,
+  writeJson,
+  type RecordRules,
+} from '../../daily/storage';
 import { canPersistDefinition, type FavoriteFood } from '../model/favorites';
 import {
   MEAL_SLOTS,
@@ -235,43 +244,66 @@ function parseTargets(value: unknown): NutritionTargets | null {
 
 /* ── storage helpers ────────────────────────────────────────────────── */
 
-const sortFoodDay = (logDate: LogDate) =>
-  sortWith((value) => {
+const foodDay = (logDate: LogDate): RecordRules<FoodEntry> => ({
+  parse: (value) => {
     const entry = parseEntry(value);
     // An entry whose logDate contradicts its key belongs to another day;
     // counting it here would double-count it once that day is opened.
     return entry?.logDate === logDate ? entry : null;
-  });
-const sortCustomFoods = sortWith((value) => parseCustomFoodShape(value, 'vita-custom'));
-const sortFavorites = sortWith(parseFavorite);
+  },
+});
+const CUSTOM_FOODS: RecordRules<VitaFood> = {
+  parse: (value) => parseCustomFoodShape(value, 'vita-custom'),
+  idField: 'vitaId',
+};
+const FAVORITES: RecordRules<FavoriteFood> = {
+  parse: parseFavorite,
+  idField: 'vitaId',
+  // A definition VITA may no longer keep is one to drop, not to carry forward.
+  strip: ({ food, ...favorite }) =>
+    canPersistDefinition(favorite.source as FavoriteFood['source']) ? { ...favorite, food } : favorite,
+};
+
+/** The stored goals with what VITA made of them. Throws when a goal is there but cannot be read. */
+async function openTargets(): Promise<{ raw: unknown; targets: NutritionTargets | null }> {
+  const raw = await readJson(StorageKeys.targets);
+  if (raw === undefined) return { raw, targets: null };
+  if (!isRecord(raw)) throw new UnreadableDataError(StorageKeys.targets);
+  const targets = parseTargets(raw);
+  // A number that is not positive is no goal. Anything else in its place is damage.
+  const damaged = GOAL_FIELDS.some((field) => raw[field] !== undefined && !isFiniteNumber(raw[field]));
+  if (!targets && damaged) throw new UnreadableDataError(StorageKeys.targets);
+  // Carb and fat goals were retired in 5.6A.1, so they are not carried into the next save.
+  const { carbs: _carbs, fat: _fat, ...kept } = raw;
+  return { raw: kept, targets };
+}
 
 /* ── implementation ─────────────────────────────────────────────────── */
 
 export const asyncStorageNutritionRepository: NutritionRepository = {
-  getEntries(logDate) {
-    return readRecords(StorageKeys.foodLog(logDate), sortFoodDay(logDate));
+  getEntries(logDate, onHeld) {
+    return readRecords(StorageKeys.foodLog(logDate), foodDay(logDate), onHeld);
   },
 
   saveEntries(logDate, entries) {
-    return saveRecords(StorageKeys.foodLog(logDate), entries, sortFoodDay(logDate));
+    return saveRecords(StorageKeys.foodLog(logDate), entries, foodDay(logDate));
   },
 
   async getTargets(): Promise<NutritionTargets | null> {
-    return parseTargets(await readJson(StorageKeys.targets));
+    return (await openTargets()).targets;
   },
 
+  /** Reads first: goals that cannot be read are never replaced, or cleared, unseen. */
   async saveTargets(targets: NutritionTargets | null): Promise<void> {
+    const { raw, targets: before } = await openTargets();
     // Clearing removes the key, so "no goal" reloads as no goal rather than
     // as an empty record that later code might treat as configured.
-    if (!hasAnyGoal(targets)) {
-      await AsyncStorage.removeItem(StorageKeys.targets);
-      return;
-    }
-    await AsyncStorage.setItem(StorageKeys.targets, JSON.stringify(targets));
+    if (!hasAnyGoal(targets)) return removeKey(StorageKeys.targets);
+    await writeJson(StorageKeys.targets, carryForward(raw, before ?? {}, targets));
   },
 
-  getCustomFoods() {
-    return readRecords(StorageKeys.myFoods, sortCustomFoods);
+  getCustomFoods(onHeld) {
+    return readRecords(StorageKeys.myFoods, CUSTOM_FOODS, onHeld);
   },
 
   /**
@@ -305,15 +337,15 @@ export const asyncStorageNutritionRepository: NutritionRepository = {
       .sort((a, b) => b.loggedAt.localeCompare(a.loggedAt));
   },
 
-  getFavorites() {
-    return readRecords(StorageKeys.favorites, sortFavorites);
+  getFavorites(onHeld) {
+    return readRecords(StorageKeys.favorites, FAVORITES, onHeld);
   },
 
   saveFavorites(favorites) {
-    return saveRecords(StorageKeys.favorites, favorites, sortFavorites);
+    return saveRecords(StorageKeys.favorites, favorites, FAVORITES);
   },
 
   saveCustomFoods(foods) {
-    return saveRecords(StorageKeys.myFoods, foods, sortCustomFoods);
+    return saveRecords(StorageKeys.myFoods, foods, CUSTOM_FOODS);
   },
 };

@@ -132,7 +132,7 @@ describe('setups — read-time validation', () => {
   });
 
   it('refuses to read a non-array payload as empty', async () => {
-    for (const payload of [{ id: 'a' }, 'a string', 42]) {
+    for (const payload of [{ id: 'a' }, 'a string', 42, null]) {
       await putRaw(PeptideKeys.setups, payload);
       await expect(repo.getSetups()).rejects.toThrow('Stored data could not be read');
     }

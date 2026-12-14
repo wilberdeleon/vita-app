@@ -5,12 +5,13 @@
  */
 
 import type { LogDate } from '../../daily/dates';
+import type { HeldListener } from '../../daily/storage';
 import type { FavoriteFood } from '../model/favorites';
 import type { FoodEntry, NutritionTargets, VitaFood } from '../model/types';
 
 export interface FoodLogRepository {
   /** Entries for one day. Returns `[]` for a day that was never written. */
-  getEntries(logDate: LogDate): Promise<FoodEntry[]>;
+  getEntries(logDate: LogDate, onHeld?: HeldListener): Promise<FoodEntry[]>;
 
   /** Replaces the day wholesale. Callers pass the full post-mutation array. */
   saveEntries(logDate: LogDate, entries: FoodEntry[]): Promise<void>;
@@ -42,7 +43,7 @@ export interface FoodLogRepository {
  * which is what makes it reusable instead of accumulating clutter.
  */
 export interface CustomFoodRepository {
-  getCustomFoods(): Promise<VitaFood[]>;
+  getCustomFoods(onHeld?: HeldListener): Promise<VitaFood[]>;
   /** Replaces the whole collection. Callers pass the full post-mutation array. */
   saveCustomFoods(foods: VitaFood[]): Promise<void>;
 }
@@ -52,6 +53,6 @@ export interface NutritionRepository extends FoodLogRepository, CustomFoodReposi
 
 /** Persisted favorites, keyed by normalized food identity. */
 export interface FavoritesRepository {
-  getFavorites(): Promise<FavoriteFood[]>;
+  getFavorites(onHeld?: HeldListener): Promise<FavoriteFood[]>;
   saveFavorites(favorites: FavoriteFood[]): Promise<void>;
 }

@@ -17,7 +17,7 @@
 
 import { isValidLogDate, type LogDate } from './dates';
 import { dayKey, dayKeyPrefix, type StorageDomain } from './keys';
-import { UnreadableDataError, allKeys, readRecords, saveRecords, sortWith } from './storage';
+import { UnreadableDataError, allKeys, readRecords, saveRecords, type HeldListener, type RecordRules } from './storage';
 
 /**
  * Validates one stored record.
@@ -36,9 +36,12 @@ export type DayRecords<T> = {
   records: T[];
 };
 
+/** Told of a day VITA could not read completely: the records held, or `null` when none of it could be read. */
+export type DayProblemListener = (logDate: LogDate, held: readonly unknown[] | null) => void;
+
 export type DayKeyedStore<T> = {
   /** One day's records. `[]` for a day that was never written. */
-  getDay(logDate: LogDate): Promise<T[]>;
+  getDay(logDate: LogDate, onHeld?: HeldListener): Promise<T[]>;
   /** Replaces the day wholesale. Callers pass the full post-mutation array. */
   saveDay(logDate: LogDate, records: T[]): Promise<void>;
   /**
@@ -50,9 +53,10 @@ export type DayKeyedStore<T> = {
    * to order records *within* a day is a domain question, not this one's.
    *
    * One damaged day must not hide the others: it is skipped and reported
-   * through `onUnreadable`. A failure of storage itself still rejects.
+   * through `onProblem`, as is a day with held records. A failure of storage
+   * itself still rejects.
    */
-  getRecentDays(maxDays: number, onUnreadable?: (logDate: LogDate) => void): Promise<DayRecords<T>[]>;
+  getRecentDays(maxDays: number, onProblem?: DayProblemListener): Promise<DayRecords<T>[]>;
   /**
    * Every written day between two dates, inclusive, oldest first.
    *
@@ -65,9 +69,9 @@ export type DayKeyedStore<T> = {
    * Nothing is written, nothing is migrated, and no key is touched. Days with
    * no records are simply absent, exactly as in `getRecentDays`. A day that
    * cannot be read rejects the whole range, so a gap is never mistaken for a
-   * day with nothing in it.
+   * day with nothing in it. Held records are reported through `onProblem`.
    */
-  getDaysInRange(startDate: LogDate, endDate: LogDate): Promise<DayRecords<T>[]>;
+  getDaysInRange(startDate: LogDate, endDate: LogDate, onProblem?: DayProblemListener): Promise<DayRecords<T>[]>;
   /**
    * The oldest day this store holds anything for, or `null` when it holds
    * nothing. Lets a caller stop offering history it does not have.
@@ -75,23 +79,31 @@ export type DayKeyedStore<T> = {
   getEarliestDay(): Promise<LogDate | null>;
 };
 
-export function createDayKeyedStore<T>(domain: StorageDomain, parse: RecordParser<T>): DayKeyedStore<T> {
+export function createDayKeyedStore<T>(
+  domain: StorageDomain,
+  parse: RecordParser<T>,
+  rules: Omit<RecordRules<T>, 'parse'> = {},
+): DayKeyedStore<T> {
   const prefix = dayKeyPrefix(domain);
 
-  const sorterFor = (logDate: LogDate) => sortWith((value) => parse(value, logDate));
+  const rulesFor = (logDate: LogDate): RecordRules<T> => ({ ...rules, parse: (value) => parse(value, logDate) });
 
-  async function getDay(logDate: LogDate): Promise<T[]> {
-    return readRecords(dayKey(domain, logDate), sorterFor(logDate));
+  async function getDay(logDate: LogDate, onHeld?: HeldListener): Promise<T[]> {
+    return readRecords(dayKey(domain, logDate), rulesFor(logDate), onHeld);
   }
+
+  const reportHeld = (logDate: LogDate, onProblem?: DayProblemListener): HeldListener => (held) => {
+    if (held.length > 0) onProblem?.(logDate, held);
+  };
 
   return {
     getDay,
 
     async saveDay(logDate: LogDate, records: T[]): Promise<void> {
-      await saveRecords(dayKey(domain, logDate), records, sorterFor(logDate));
+      await saveRecords(dayKey(domain, logDate), records, rulesFor(logDate));
     },
 
-    async getDaysInRange(startDate: LogDate, endDate: LogDate): Promise<DayRecords<T>[]> {
+    async getDaysInRange(startDate: LogDate, endDate: LogDate, onProblem?: DayProblemListener): Promise<DayRecords<T>[]> {
       // ISO dates sort and compare lexicographically, so this is a real date
       // range with no parsing and no timezone to get wrong.
       if (startDate > endDate) return [];
@@ -105,7 +117,7 @@ export function createDayKeyedStore<T>(domain: StorageDomain, parse: RecordParse
         .sort((a, b) => a.localeCompare(b));
 
       const days = await Promise.all(
-        logDates.map(async (logDate) => ({ logDate, records: await getDay(logDate) })),
+        logDates.map(async (logDate) => ({ logDate, records: await getDay(logDate, reportHeld(logDate, onProblem)) })),
       );
 
       // A day whose records all failed validation is not a day with history.
@@ -123,7 +135,7 @@ export function createDayKeyedStore<T>(domain: StorageDomain, parse: RecordParse
       return logDates.reduce((oldest, day) => (day < oldest ? day : oldest));
     },
 
-    async getRecentDays(maxDays, onUnreadable) {
+    async getRecentDays(maxDays, onProblem) {
       if (maxDays <= 0) return [];
 
       const keys = await allKeys();
@@ -138,10 +150,10 @@ export function createDayKeyedStore<T>(domain: StorageDomain, parse: RecordParse
       const days = await Promise.all(
         logDates.map(async (logDate) => {
           try {
-            return { logDate, records: await getDay(logDate) };
+            return { logDate, records: await getDay(logDate, reportHeld(logDate, onProblem)) };
           } catch (error) {
             if (!(error instanceof UnreadableDataError)) throw error;
-            onUnreadable?.(logDate);
+            onProblem?.(logDate, null);
             return { logDate, records: [] };
           }
         }),

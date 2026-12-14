@@ -11,7 +11,7 @@
 import { isValidLogDate, type LogDate } from '../../daily/dates';
 import { createDayKeyedStore } from '../../daily/dayStore';
 import { isNonEmptyString, isPositiveNumber, isRecord } from '../../daily/guards';
-import { readJson, readPreference, writeJson } from '../../daily/storage';
+import { UnreadableDataError, carryForward, readJson, readPreference, writeJson } from '../../daily/storage';
 import type { WaterEntry, WaterGoal, WaterPreferences } from '../model/types';
 import { isVolumeUnit } from '../model/units';
 import type { WaterRepository } from './WaterRepository';
@@ -70,9 +70,17 @@ function parsePreferences(value: unknown): WaterPreferences | null {
 
 const dayStore = createDayKeyedStore<WaterEntry>(WATER_DOMAIN, parseEntry);
 
+/** The stored goal with what VITA made of it. Throws when one is there but cannot be read. */
+async function openGoal(): Promise<{ raw: unknown; goal: WaterGoal | null }> {
+  const raw = await readJson(WaterKeys.goal);
+  const goal = parseGoal(raw);
+  if (!goal && raw !== undefined) throw new UnreadableDataError(WaterKeys.goal);
+  return { raw, goal };
+}
+
 export const asyncStorageWaterRepository: WaterRepository = {
-  getEntries(logDate: LogDate): Promise<WaterEntry[]> {
-    return dayStore.getDay(logDate);
+  getEntries(logDate, onHeld): Promise<WaterEntry[]> {
+    return dayStore.getDay(logDate, onHeld);
   },
 
   saveEntries(logDate: LogDate, entries: WaterEntry[]): Promise<void> {
@@ -80,11 +88,13 @@ export const asyncStorageWaterRepository: WaterRepository = {
   },
 
   async getGoal(): Promise<WaterGoal | null> {
-    return parseGoal(await readJson(WaterKeys.goal));
+    return (await openGoal()).goal;
   },
 
+  /** Reads first: a goal that cannot be read is never replaced unseen. */
   async saveGoal(goal: WaterGoal): Promise<void> {
-    await writeJson(WaterKeys.goal, goal);
+    const { raw, goal: before } = await openGoal();
+    await writeJson(WaterKeys.goal, carryForward(raw, before ?? {}, goal));
   },
 
   async getPreferences(): Promise<WaterPreferences | null> {
@@ -98,8 +108,8 @@ export const asyncStorageWaterRepository: WaterRepository = {
     await writeJson(WaterKeys.preferences, preferences);
   },
 
-  async getRecentDays(maxDays, onUnreadable) {
-    const days = await dayStore.getRecentDays(maxDays, onUnreadable);
+  async getRecentDays(maxDays, onProblem) {
+    const days = await dayStore.getRecentDays(maxDays, onProblem);
     return days.map((day) => ({ logDate: day.logDate, entries: day.records }));
   },
 };

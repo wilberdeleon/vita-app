@@ -229,7 +229,7 @@ describe('re-dating and deleting', () => {
     expect(dir.log.removed).not.toContain(TEMP);
   });
 
-  it('keeps the file when the record cannot be removed — nothing shows a missing photo', async () => {
+  it('deletes the image first, so a record that cannot be removed never hides a file that is still there', async () => {
     const repo = photoRepo();
     const dir = folder();
     await mount(repo.repository, dir.files);
@@ -241,7 +241,13 @@ describe('re-dating and deleting', () => {
     });
     expect(ok).toBe(false);
     expect(repo.stored()).toEqual([saved]);
-    expect(dir.log.removed).toEqual([]);
+    expect(dir.log.removed).toEqual([saved.file]);
+    expect(ctx.lastFailure()).toMatch(/image was deleted/);
+    await act(async () => {
+      ok = await ctx.removePhoto(saved.id);
+    });
+    expect(ok).toBe(true);
+    expect(repo.stored()).toEqual([]);
   });
 
   it("a completed Journey's photos can't be re-dated or deleted", async () => {

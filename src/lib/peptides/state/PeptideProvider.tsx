@@ -4,7 +4,7 @@
  * Context + `useReducer`, shaped like `NutritionProvider` and `WaterProvider`.
  * What the three share is `SafeList`, which owns every read and write: a
  * change is stored first and shown second, and a list that could not be read
- * is never written over.
+ * is never written over. Administrations and routine days live in `history.ts`.
  *
  * Deliberately not here: dose calculation (3.6, a pure module screens call
  * directly) and injection sites (3.8).
@@ -32,20 +32,24 @@ import {
 } from 'react';
 import { todayLogDate, useDayRollover, type LogDate } from '../../daily';
 import { newId } from '../../daily/ids';
-import { createSafeList, type SafeList } from '../../daily/safeList';
+import { RefusedError, SOME_HELD, createSafeList, failureMessage } from '../../daily/safeList';
 import { PEPTIDE_CATALOG, findCatalogDefinition } from '../data/catalog';
 import { asyncStoragePeptideRepository } from '../data/asyncStorageRepository';
+import { PeptideKeys } from '../data/keys';
 import type { PeptideRepository } from '../data/PeptideRepository';
-import { applyLogChanges, createLogEntry, sortLogsNewestFirst } from '../model/logs';
 import {
-  createRoutineStatus,
+  NO_UNKNOWN_ANSWERS,
+  isAnswerUnknown,
   statusFor,
   statusesForSetup,
+  unknownFromHeld,
   type PeptideRoutineState,
   type RoutineDayStatus,
+  type UnknownAnswers,
 } from '../model/routine';
 import { applySetupChanges, createPeptideSetup, type PeptideSetupChanges, type PeptideSetupDraft } from '../model/setups';
 import type { PeptideDefinition, PeptideLogDraft, PeptideLogEntry, PeptideSetup } from '../model/types';
+import { createPeptideHistory, type ClearedDay, type HistoryView } from './history';
 
 /**
  * How much history the provider keeps warm.
@@ -67,6 +71,10 @@ type PeptideState = {
   logs: PeptideLogEntry[];
   /** What the user answered about planned days, within the loaded window. */
   routineStatuses: RoutineDayStatus[];
+  /** Some administrations could not be read. One that is not in `logs` may still exist. */
+  logsIncomplete: boolean;
+  /** Days whose answer could not be read. Not the same as unanswered — see `isAnswerUnknown`. */
+  unknownAnswers: UnknownAnswers;
   /** The local calendar day, refreshed on rollover so "today" stays honest. */
   today: LogDate;
   /** Set when persistence failed, so the UI can say so rather than look empty. */
@@ -81,15 +89,13 @@ type Action =
       type: 'loadFinished';
       setups: PeptideSetup[];
       customDefinitions: PeptideDefinition[];
-      logs: PeptideLogEntry[];
-      routineStatuses: RoutineDayStatus[];
+      history: HistoryView;
       loadFailed: boolean;
       error: string | null;
     }
   | { type: 'setSetups'; setups: PeptideSetup[] }
   | { type: 'setCustomDefinitions'; customDefinitions: PeptideDefinition[] }
-  | { type: 'setLogs'; logs: PeptideLogEntry[] }
-  | { type: 'setRoutineStatuses'; routineStatuses: RoutineDayStatus[] }
+  | { type: 'setHistory'; history: HistoryView }
   | { type: 'setToday'; today: LogDate }
   | { type: 'setError'; message: string | null };
 
@@ -103,8 +109,7 @@ function reducer(state: PeptideState, action: Action): PeptideState {
         status: 'ready',
         setups: action.setups,
         customDefinitions: action.customDefinitions,
-        logs: action.logs,
-        routineStatuses: action.routineStatuses,
+        ...action.history,
         loadFailed: action.loadFailed,
         error: action.error,
       };
@@ -112,10 +117,8 @@ function reducer(state: PeptideState, action: Action): PeptideState {
       return { ...state, setups: action.setups, error: null };
     case 'setCustomDefinitions':
       return { ...state, customDefinitions: action.customDefinitions, error: null };
-    case 'setLogs':
-      return { ...state, logs: action.logs, error: null };
-    case 'setRoutineStatuses':
-      return { ...state, routineStatuses: action.routineStatuses, error: null };
+    case 'setHistory':
+      return { ...state, ...action.history, error: null };
     case 'setToday':
       return { ...state, today: action.today };
     case 'setError':
@@ -124,12 +127,15 @@ function reducer(state: PeptideState, action: Action): PeptideState {
 }
 
 /**
- * Every write below reports whether it was stored. On `false` or `null`
- * nothing was changed, on screen or on disk, and the caller must not confirm it.
+ * Every write below reports whether it was stored. On `false` or `null` the
+ * caller must not confirm it; `lastFailure` says why, and whether anything
+ * changed.
  */
 export type PeptideContextValue = PeptideState & {
   /** Reads everything again — Try again after `loadFailed`. */
   reload: () => Promise<void>;
+  /** Why the last change did not go through, in words for the person. */
+  lastFailure: () => string | null;
   /** The compiled catalog, exposed so screens never import the data module directly. */
   catalog: readonly PeptideDefinition[];
   /** Resolves a setup's `definitionId` across the catalog and custom definitions. */
@@ -167,12 +173,11 @@ export type PeptideContextValue = PeptideState & {
   /** Records a deliberate skip. Never creates an administration. */
   markSkipped: (setupId: string, logDate: LogDate) => Promise<boolean>;
   /** Clears a day's answer, returning what was removed so Undo can replace it. */
-  clearRoutineDay: (
-    setupId: string,
-    logDate: LogDate,
-  ) => Promise<{ status: RoutineDayStatus; log?: PeptideLogEntry } | null>;
+  clearRoutineDay: (setupId: string, logDate: LogDate) => Promise<ClearedDay | null>;
   restoreRoutineDay: (status: RoutineDayStatus, log?: PeptideLogEntry) => Promise<boolean>;
   routineStatusFor: (setupId: string, logDate: LogDate) => RoutineDayStatus | undefined;
+  /** An answer for this day may be stored but could not be read. */
+  isAnswerUnknown: (setupId: string, logDate: LogDate) => boolean;
   routineStatusesForSetup: (setupId: string) => RoutineDayStatus[];
 
   /**
@@ -206,12 +211,17 @@ export type PeptideContextValue = PeptideState & {
    * one. The repository is reached through the provider so the injected seam
    * is still the only way to storage — screens never import it directly.
    */
-  readHistory: (
-    startDate: LogDate,
-    endDate: LogDate,
-  ) => Promise<{ logs: PeptideLogEntry[]; statuses: RoutineDayStatus[] }>;
+  readHistory: (startDate: LogDate, endDate: LogDate) => Promise<PastHistory>;
   /** The oldest day any peptide history exists for, or `null`. */
   earliestHistoryDate: () => Promise<LogDate | null>;
+};
+
+/** A range read from storage. Rejects if a day in it is unreadable; `unknown` covers answers that were held. */
+export type PastHistory = {
+  logs: PeptideLogEntry[];
+  statuses: RoutineDayStatus[];
+  unknown: UnknownAnswers;
+  logsIncomplete: boolean;
 };
 
 const PeptideContext = createContext<PeptideContextValue | null>(null);
@@ -228,88 +238,58 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
     customDefinitions: [],
     logs: [],
     routineStatuses: [],
+    logsIncomplete: false,
+    unknownAnswers: NO_UNKNOWN_ANSWERS,
     today: todayLogDate(),
     error: null,
     loadFailed: false,
   });
 
-  const lists = useMemo(() => {
-    const byDay = <T,>(read: (logDate: LogDate) => Promise<T[]>, write: (logDate: LogDate, next: T[]) => Promise<void>) => {
-      const days = new Map<LogDate, SafeList<T>>();
-      return {
-        days,
-        day(logDate: LogDate): SafeList<T> {
-          const existing = days.get(logDate);
-          if (existing) return existing;
-          const list = createSafeList(() => read(logDate), (next: T[]) => write(logDate, next));
-          days.set(logDate, list);
-          return list;
-        },
-      };
-    };
-    return {
-      setups: createSafeList(() => repository.getSetups(), (next) => repository.saveSetups(next)),
-      definitions: createSafeList(
-        () => repository.getCustomDefinitions(),
+  const lists = useMemo(
+    () => ({
+      setups: createSafeList<PeptideSetup>(
+        PeptideKeys.setups,
+        (onHeld) => repository.getSetups(onHeld),
+        (next) => repository.saveSetups(next),
+      ),
+      definitions: createSafeList<PeptideDefinition>(
+        PeptideKeys.customDefinitions,
+        (onHeld) => repository.getCustomDefinitions(onHeld),
         (next) => repository.saveCustomDefinitions(next),
       ),
-      /*
-       * The day is the unit of persistence, and each is read from storage
-       * before its first change. The recent window may not cover it, and a day
-       * rewritten from a partial window would lose the rest.
-       */
-      logs: byDay<PeptideLogEntry>((day) => repository.getLogs(day), (day, next) => repository.saveLogs(day, next)),
-      statuses: byDay<RoutineDayStatus>(
-        (day) => repository.getRoutineStatuses(day),
-        (day, next) => repository.saveRoutineStatuses(day, next),
-      ),
-    };
-  }, [repository]);
-
-  /** The recent window as last shown, readable outside a render. */
-  const logsRef = useRef<PeptideLogEntry[]>([]);
-  const statusesRef = useRef<RoutineDayStatus[]>([]);
+    }),
+    [repository],
+  );
+  const history = useMemo(() => createPeptideHistory(repository), [repository]);
   const mounted = useRef(true);
 
   const reload = useCallback(async () => {
     dispatch({ type: 'loadStarted' });
-    let historyMissing = false;
-    const onUnreadable = () => {
-      historyMissing = true;
-    };
-    const [setups, definitions, logs, statuses] = await Promise.allSettled([
+    const [setups, definitions] = await Promise.allSettled([
       lists.setups.load(),
       lists.definitions.load(),
-      repository.getRecentLogs(RECENT_DAYS, onUnreadable),
-      repository.getRecentRoutineStatuses(RECENT_DAYS, onUnreadable),
+      history.load(RECENT_DAYS),
     ]);
     if (!mounted.current) return;
 
-    // A day changed while this was reading is newer than what was read.
-    const withChangedDays = <T extends { logDate: LogDate }>(read: T[], days: Map<LogDate, SafeList<T>>): T[] => {
-      const changed = [...days].filter(([, list]) => list.peek() !== null);
-      const dates = new Set(changed.map(([date]) => date));
-      return [...read.filter((item) => !dates.has(item.logDate)), ...changed.flatMap(([, list]) => list.peek() ?? [])];
-    };
-    if (logs.status === 'fulfilled') {
-      logsRef.current = sortLogsNewestFirst(withChangedDays(logs.value, lists.logs.days));
-    }
-    if (statuses.status === 'fulfilled') statusesRef.current = withChangedDays(statuses.value, lists.statuses.days);
+    const view = history.view();
     const loadFailed = setups.status === 'rejected' || definitions.status === 'rejected';
+    const historyMissing = view.logsIncomplete || view.unknownAnswers.everything || view.unknownAnswers.days.size > 0;
     dispatch({
       type: 'loadFinished',
       setups: lists.setups.peek() ?? [],
       customDefinitions: lists.definitions.peek() ?? [],
-      logs: logsRef.current,
-      routineStatuses: statusesRef.current,
+      history: view,
       loadFailed,
       error: loadFailed
         ? "We couldn't load your peptides."
-        : historyMissing || logs.status === 'rejected' || statuses.status === 'rejected'
+        : historyMissing
           ? "Some of your peptide history couldn't be loaded."
-          : null,
+          : lists.setups.held().length + lists.definitions.held().length > 0
+            ? SOME_HELD
+            : null,
     });
-  }, [repository, lists]);
+  }, [lists, history]);
 
   useEffect(() => {
     mounted.current = true;
@@ -319,21 +299,41 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
     };
   }, [reload]);
 
-  const fail = useCallback((message: string) => dispatch({ type: 'setError', message }), []);
+  const failure = useRef<string | null>(null);
+  const lastFailure = useCallback(() => failure.current, []);
+  const fail = useCallback((error: unknown, unchanged: string) => {
+    failure.current = failureMessage(error, unchanged);
+    dispatch({ type: 'setError', message: failure.current });
+  }, []);
 
   const changeSetups = useCallback(
     async (change: (current: PeptideSetup[]) => PeptideSetup[] | null): Promise<boolean> => {
       try {
         const next = await lists.setups.update(change);
-        if (next === null) return false;
-        dispatch({ type: 'setSetups', setups: next });
-        return true;
-      } catch {
-        fail("We couldn't save that. Nothing was changed.");
+        if (next) dispatch({ type: 'setSetups', setups: next });
+        return next !== null;
+      } catch (error) {
+        fail(error, "We couldn't save that. Nothing was changed.");
         return false;
       }
     },
     [lists, fail],
+  );
+
+  /** Runs one change to administrations or routine days, and shows what is stored afterwards either way. */
+  const changeHistory = useCallback(
+    async <R,>(change: Promise<R>): Promise<{ done: R } | null> => {
+      try {
+        const done = await change;
+        dispatch({ type: 'setHistory', history: history.view() });
+        return { done };
+      } catch (error) {
+        dispatch({ type: 'setHistory', history: history.view() });
+        fail(error, "We couldn't save that. Nothing was changed.");
+        return null;
+      }
+    },
+    [history, fail],
   );
 
   const findSetup = useCallback(
@@ -348,8 +348,16 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
     [lists],
   );
 
+  /**
+   * A definition saved here whose routine has not been. Creating one and adding
+   * it are two saves, so a retry after the second fails reuses the first.
+   */
+  const unplaced = useRef<PeptideDefinition | null>(null);
+
   const createCustomDefinition = useCallback(
     async (name: string, category?: string) => {
+      const left = unplaced.current;
+      if (left && left.name === name.trim() && left.category === (category?.trim() || undefined)) return left;
       const definition: PeptideDefinition = {
         id: newId('custom'),
         name: name.trim(),
@@ -360,9 +368,10 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
       try {
         const next = await lists.definitions.update((current) => [...current, definition]);
         dispatch({ type: 'setCustomDefinitions', customDefinitions: next ?? [] });
+        unplaced.current = definition;
         return definition;
-      } catch {
-        fail("We couldn't save that peptide.");
+      } catch (error) {
+        fail(error, "We couldn't save that peptide.");
         return null;
       }
     },
@@ -397,81 +406,30 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
     [updateSetup],
   );
 
-  const changeLogs = useCallback(
-    async (
-      logDate: LogDate,
-      change: (current: PeptideLogEntry[]) => PeptideLogEntry[] | null,
-    ): Promise<boolean> => {
-      try {
-        const next = await lists.logs.day(logDate).update(change);
-        if (next === null) return false;
-        logsRef.current = sortLogsNewestFirst([
-          ...logsRef.current.filter((entry) => entry.logDate !== logDate),
-          ...next,
-        ]);
-        dispatch({ type: 'setLogs', logs: logsRef.current });
-        return true;
-      } catch {
-        fail("We couldn't save that peptide log. Nothing was changed.");
-        return false;
-      }
-    },
-    [lists, fail],
-  );
-
-  const putLog = useCallback(
-    (entry: PeptideLogEntry) =>
-      changeLogs(entry.logDate, (current) => [...current.filter((other) => other.id !== entry.id), entry]),
-    [changeLogs],
-  );
-  const dropLog = useCallback(
-    (entry: PeptideLogEntry) =>
-      changeLogs(entry.logDate, (current) =>
-        current.some((other) => other.id === entry.id) ? current.filter((other) => other.id !== entry.id) : null,
-      ),
-    [changeLogs],
-  );
-
   const addLog = useCallback(
     async (setupId: string, draft: PeptideLogDraft): Promise<PeptideLogEntry | null> => {
       const setup = findSetup(setupId);
-      if (!setup) return null;
-
-      // The snapshot is taken here, once, from the setup as it stands now.
-      const entry = createLogEntry(setup, draft);
-      return (await putLog(entry)) ? entry : null;
+      if (!setup) {
+        fail(new RefusedError("That routine isn't loaded. Nothing was recorded."), '');
+        return null;
+      }
+      return (await changeHistory(history.add(setup, draft)))?.done ?? null;
     },
-    [findSetup, putLog],
+    [findSetup, history, changeHistory, fail],
   );
 
   const updateLog = useCallback(
-    async (entryId: string, draft: PeptideLogDraft) => {
-      const existing = logsRef.current.find((entry) => entry.id === entryId);
-      if (!existing) return false;
-
-      const updated = applyLogChanges(existing, draft);
-      if (!(await putLog(updated))) return false;
-      if (updated.logDate === existing.logDate) return true;
-
-      // Moved to another day. The new day is written first, so an interruption
-      // between the two leaves the entry on both days rather than on neither.
-      if (await dropLog(existing)) return true;
-      await dropLog(updated);
-      return false;
-    },
-    [putLog, dropLog],
+    async (entryId: string, draft: PeptideLogDraft) => (await changeHistory(history.update(entryId, draft))) !== null,
+    [history, changeHistory],
   );
-
   const deleteLog = useCallback(
-    async (entryId: string) => {
-      const existing = logsRef.current.find((entry) => entry.id === entryId);
-      return existing ? dropLog(existing) : false;
-    },
-    [dropLog],
+    async (entryId: string) => (await changeHistory(history.remove(entryId))) !== null,
+    [history, changeHistory],
   );
-
-  /** Puts a deleted entry back exactly as it was — no new id, no new dates. */
-  const restoreLog = putLog;
+  const restoreLog = useCallback(
+    async (entry: PeptideLogEntry) => (await changeHistory(history.restore(entry))) !== null,
+    [history, changeHistory],
+  );
 
   const logsForSetup = useCallback(
     (setupId: string) => state.logs.filter((entry) => entry.setupId === setupId),
@@ -514,7 +472,9 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
         routine = existing;
         return null;
       });
-      return added || routine !== shell ? routine : null;
+      if (!added && routine === shell) return null;
+      if (unplaced.current?.id === definitionId) unplaced.current = null;
+      return routine;
     },
     [changeSetups],
   );
@@ -550,117 +510,34 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
 
   /* ── routine day statuses ──────────────────────────────────────────── */
 
-  const changeStatuses = useCallback(
-    async (
-      logDate: LogDate,
-      change: (current: RoutineDayStatus[]) => RoutineDayStatus[] | null,
-    ): Promise<boolean> => {
-      try {
-        const next = await lists.statuses.day(logDate).update(change);
-        if (next === null) return false;
-        statusesRef.current = [...statusesRef.current.filter((status) => status.logDate !== logDate), ...next];
-        dispatch({ type: 'setRoutineStatuses', routineStatuses: statusesRef.current });
-        return true;
-      } catch {
-        fail("We couldn't save that. Nothing was changed.");
-        return false;
-      }
-    },
-    [lists, fail],
-  );
-
-  /** One answer per routine per day: a new one replaces the old. */
-  const putStatus = useCallback(
-    (status: RoutineDayStatus) =>
-      changeStatuses(status.logDate, (current) => [
-        ...current.filter((other) => other.setupId !== status.setupId),
-        status,
-      ]),
-    [changeStatuses],
-  );
-
-  /**
-   * Recording that a scheduled administration happened.
-   *
-   * **The log is written first, and the status only if that succeeded.** A
-   * status saying *taken* with no administration behind it is the one
-   * genuinely corrupt state this feature can reach: it would show a
-   * confirmed dose in the calendar that appears nowhere in history. If the
-   * status then cannot be stored the log is taken back out, because a log
-   * without its status reads as unanswered and invites recording it twice.
-   *
-   * `linkedLogId` is what makes the pairing reversible later.
-   */
   const markTaken = useCallback(
     async (setupId: string, draft: PeptideLogDraft): Promise<PeptideLogEntry | null> => {
       const setup = findSetup(setupId);
-      if (!setup) return null;
-
-      const entry = createLogEntry(setup, draft);
-      if (!(await putLog(entry))) return null;
-      if (await putStatus(createRoutineStatus(setupId, entry.logDate, 'taken', { linkedLogId: entry.id }))) {
-        return entry;
+      if (!setup) {
+        fail(new RefusedError("That routine isn't loaded. Nothing was recorded."), '');
+        return null;
       }
-      await dropLog(entry);
-      fail("We couldn't save that. Nothing was changed.");
-      return null;
+      return (await changeHistory(history.markTaken(setup, draft)))?.done ?? null;
     },
-    [findSetup, putLog, dropLog, putStatus, fail],
+    [findSetup, history, changeHistory, fail],
   );
-
-  /**
-   * Recording that a scheduled day was deliberately skipped.
-   *
-   * **Never writes an administration.** Skipping is the user saying a dose
-   * did not happen; manufacturing a log for it would be the exact inversion
-   * of the truth. No reason is asked for either — VITA has no business
-   * interrogating someone about their own body.
-   */
   const markSkipped = useCallback(
-    (setupId: string, logDate: LogDate) => putStatus(createRoutineStatus(setupId, logDate, 'skipped')),
-    [putStatus],
+    async (setupId: string, logDate: LogDate) => (await changeHistory(history.markSkipped(setupId, logDate))) !== null,
+    [history, changeHistory],
   );
-
-  /**
-   * Undoing a day's answer, returning what was removed so it can be put back.
-   *
-   * **Only a log this flow created is removed with it.** The link is followed
-   * by id, so a manual entry — which no status points at — is never swept up
-   * by changing a routine status. Someone who logged three administrations by
-   * hand and then untaps *Taken* keeps all three.
-   */
   const clearRoutineDay = useCallback(
-    async (
-      setupId: string,
-      logDate: LogDate,
-    ): Promise<{ status: RoutineDayStatus; log?: PeptideLogEntry } | null> => {
-      let cleared: RoutineDayStatus | undefined;
-      const removed = await changeStatuses(logDate, (current) => {
-        cleared = current.find((candidate) => candidate.setupId === setupId);
-        return cleared ? current.filter((candidate) => candidate.setupId !== setupId) : null;
-      });
-      if (!removed || !cleared) return null;
-
-      const linkedLogId = (cleared as RoutineDayStatus).linkedLogId;
-      const linked = linkedLogId ? logsRef.current.find((entry) => entry.id === linkedLogId) : undefined;
-      if (!linked) return { status: cleared };
-      if (await dropLog(linked)) return { status: cleared, log: linked };
-      await putStatus(cleared);
-      fail("We couldn't save that. Nothing was changed.");
-      return null;
-    },
-    [changeStatuses, putStatus, dropLog, fail],
+    async (setupId: string, logDate: LogDate) => (await changeHistory(history.clearDay(setupId, logDate)))?.done ?? null,
+    [history, changeHistory],
+  );
+  const restoreRoutineDay = useCallback(
+    async (status: RoutineDayStatus, log?: PeptideLogEntry) =>
+      (await changeHistory(history.restoreDay(status, log))) !== null,
+    [history, changeHistory],
   );
 
-  /** Puts a cleared day back exactly as it was, log included, for Undo. */
-  const restoreRoutineDay = useCallback(
-    async (status: RoutineDayStatus, log?: PeptideLogEntry) => {
-      if (log && !(await putLog(log))) return false;
-      if (await putStatus(status)) return true;
-      if (log) await dropLog(log);
-      return false;
-    },
-    [putLog, dropLog, putStatus],
+  const answerUnknown = useCallback(
+    (setupId: string, logDate: LogDate) => isAnswerUnknown(state.unknownAnswers, setupId, logDate),
+    [state.unknownAnswers],
   );
 
   const routineStatusFor = useCallback(
@@ -697,11 +574,13 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
    */
   const readHistory = useCallback(
     async (startDate: LogDate, endDate: LogDate) => {
+      let logsIncomplete = false;
+      const days = new Map<LogDate, 'all' | ReadonlySet<string>>();
       const [logs, statuses] = await Promise.all([
-        repository.getLogsInRange(startDate, endDate),
-        repository.getRoutineStatusesInRange(startDate, endDate),
+        repository.getLogsInRange(startDate, endDate, () => (logsIncomplete = true)),
+        repository.getRoutineStatusesInRange(startDate, endDate, (day, held) => days.set(day, unknownFromHeld(held))),
       ]);
-      return { logs, statuses };
+      return { logs, statuses, unknown: { everything: false, days }, logsIncomplete };
     },
     [repository],
   );
@@ -715,6 +594,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
     () => ({
       ...state,
       reload,
+      lastFailure,
       catalog: PEPTIDE_CATALOG,
       findDefinition,
       createCustomDefinition,
@@ -730,6 +610,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
       clearRoutineDay,
       restoreRoutineDay,
       routineStatusFor,
+      isAnswerUnknown: answerUnknown,
       routineStatusesForSetup,
       addLog,
       updateLog,
@@ -744,6 +625,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
     [
       state,
       reload,
+      lastFailure,
       findDefinition,
       createCustomDefinition,
       addSetup,
@@ -758,6 +640,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
       clearRoutineDay,
       restoreRoutineDay,
       routineStatusFor,
+      answerUnknown,
       routineStatusesForSetup,
       addLog,
       updateLog,

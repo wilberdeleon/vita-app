@@ -29,3 +29,10 @@ export const PeptideKeys = {
   setups: singletonKey(PEPTIDE_DOMAIN, 'setups'),
   customDefinitions: singletonKey(PEPTIDE_DOMAIN, 'customdefs'),
 } as const;
+
+/**
+ * The lock for every administration and every routine-day answer. Recording
+ * *Taken* writes one of each, and moving a dose writes two days, so they are
+ * changed one at a time as a whole.
+ */
+export const PEPTIDE_HISTORY = 'peptides:history';

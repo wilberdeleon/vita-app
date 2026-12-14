@@ -19,9 +19,11 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { todayLogDate, type LogDate } from '../../daily/dates';
-import { createSafeList, type SafeList } from '../../daily/safeList';
+import { dayKey } from '../../daily/keys';
+import { RefusedError, SOME_HELD, createSafeList, failureMessage, type SafeList } from '../../daily/safeList';
 import { useDayRollover } from '../../daily/useDayRollover';
 import { asyncStorageWaterRepository } from '../data/asyncStorageRepository';
+import { WATER_DOMAIN, WaterKeys } from '../data/keys';
 import type { WaterRepository } from '../data/WaterRepository';
 import { totalMl } from '../model/totals';
 import {
@@ -72,7 +74,7 @@ type Action =
       goalLoadFailed: boolean;
       error: string | null;
     }
-  | { type: 'setEntries'; entries: WaterEntry[] }
+  | { type: 'setEntries'; entries: WaterEntry[]; someHeld: boolean }
   | { type: 'setGoal'; goal: WaterGoal }
   | { type: 'setPreferences'; preferences: WaterPreferences }
   | { type: 'setError'; message: string | null };
@@ -96,7 +98,7 @@ function reducer(state: WaterState, action: Action): WaterState {
       };
     // Both follow a successful save, so what they set is now known.
     case 'setEntries':
-      return { ...state, entries: action.entries, error: null, loadFailed: false };
+      return { ...state, entries: action.entries, error: action.someHeld ? SOME_HELD : null, loadFailed: false };
     case 'setGoal':
       return { ...state, goal: action.goal, error: null, goalLoadFailed: false };
     case 'setPreferences':
@@ -110,9 +112,10 @@ export type WaterContextValue = WaterState & {
   /**
    * Resolves `true` when the write reached storage, `false` when it did not.
    *
-   * Never rejects. On `false` nothing was changed, on screen or on disk. A
-   * caller that signals success to the user — a haptic, an animation, a toast
-   * — must not do so on `false`. An entry is stored on its own `logDate`.
+   * Never rejects. A caller that signals success to the user — a haptic, an
+   * animation, a toast — must not do so on `false`; `lastFailure` says why, and
+   * whether anything changed. An entry is stored, changed and removed on its
+   * own `logDate`, whichever day is on screen by then.
    */
   addEntry: (entry: WaterEntry) => Promise<boolean>;
   updateEntry: (id: string, changes: Partial<Omit<WaterEntry, 'id' | 'logDate'>>) => Promise<boolean>;
@@ -121,6 +124,8 @@ export type WaterContextValue = WaterState & {
   restoreEntry: (entry: WaterEntry, index: number) => Promise<boolean>;
   setGoal: (goal: WaterGoal) => Promise<boolean>;
   setUnit: (unit: VolumeUnit) => Promise<boolean>;
+  /** Why the last change did not go through, in words for the person. */
+  lastFailure: () => string | null;
   /** Reads the day on screen again — Try again after a failed load. */
   reload: () => Promise<void>;
   selectDate: (logDate: LogDate) => void;
@@ -132,6 +137,12 @@ type Props = PropsWithChildren<{
   /** Injectable, so tests can use their own. */
   repository?: WaterRepository;
 }>;
+
+function requireEntry(entries: readonly WaterEntry[], id: string) {
+  if (!entries.some((entry) => entry.id === id)) {
+    throw new RefusedError('That entry is no longer in your log. Nothing was changed.');
+  }
+}
 
 export function WaterProvider({ children, repository = asyncStorageWaterRepository }: Props) {
   const [state, dispatch] = useReducer(reducer, {
@@ -146,20 +157,41 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
     goalLoadFailed: false,
   });
 
-  const dayList = useMemo(() => {
+  const lists = useMemo(() => {
     const days = new Map<LogDate, SafeList<WaterEntry>>();
-    /** One list per day, so nothing can be saved under another day's key. */
-    return (logDate: LogDate): SafeList<WaterEntry> => {
-      const existing = days.get(logDate);
-      if (existing) return existing;
-      const list = createSafeList(
-        () => repository.getEntries(logDate),
-        (next: WaterEntry[]) => repository.saveEntries(logDate, next),
-      );
-      days.set(logDate, list);
-      return list;
+    return {
+      days,
+      /** One list per day, so nothing can be saved under another day's key. */
+      day(logDate: LogDate): SafeList<WaterEntry> {
+        const existing = days.get(logDate);
+        if (existing) return existing;
+        const list = createSafeList<WaterEntry>(
+          dayKey(WATER_DOMAIN, logDate),
+          (onHeld) => repository.getEntries(logDate, onHeld),
+          (next) => repository.saveEntries(logDate, next),
+        );
+        days.set(logDate, list);
+        return list;
+      },
+      /** The goal is one record: a list of none or one, so it gets the same protection. */
+      goal: createSafeList<WaterGoal>(
+        WaterKeys.goal,
+        async () => {
+          const stored = await repository.getGoal();
+          return stored ? [stored] : [];
+        },
+        ([next]) => repository.saveGoal(next),
+      ),
     };
   }, [repository]);
+  const failure = useRef<string | null>(null);
+  const lastFailure = useCallback(() => failure.current, []);
+  /** Always `false`, so a failed write can return it. */
+  const fail = useCallback((message: string) => {
+    failure.current = message;
+    dispatch({ type: 'setError', message });
+    return false;
+  }, []);
   const preferencesRef = useRef<WaterPreferences>(DEFAULT_WATER_PREFERENCES);
   const logDateRef = useRef<LogDate>(state.logDate);
   /** False once the user has deliberately navigated to a day other than today. */
@@ -169,16 +201,16 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
     async (logDate: LogDate) => {
       logDateRef.current = logDate;
       dispatch({ type: 'loadStarted', logDate });
-      const day = dayList(logDate);
+      const day = lists.day(logDate);
       let historyMissing = false;
       const [log, goal, stored, recent] = await Promise.allSettled([
         day.load(),
-        repository.getGoal(),
+        lists.goal.load(),
         repository.getPreferences(),
         // One extra day, because the window ending today includes today —
         // which is dropped below in favour of the live entry array.
-        repository.getRecentDays(WEEK_DAYS + 1, (unreadable) => {
-          if (unreadable !== logDate) historyMissing = true;
+        repository.getRecentDays(WEEK_DAYS + 1, (problem) => {
+          if (problem !== logDate) historyMissing = true;
         }),
       ]);
       // A slower load for a date the user has already navigated away from
@@ -188,12 +220,12 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
       if (stored.status === 'fulfilled' && stored.value) preferencesRef.current = stored.value;
       const entries = day.peek();
       const loadFailed = log.status === 'rejected' && entries === null;
-      const goalLoadFailed = goal.status === 'rejected';
+      const goalLoadFailed = goal.status === 'rejected' && lists.goal.peek() === null;
       dispatch({
         type: 'loadFinished',
         logDate,
         entries: entries ?? [],
-        goal: goal.status === 'fulfilled' ? goal.value : null,
+        goal: lists.goal.peek()?.[0] ?? null,
         preferences: preferencesRef.current,
         history:
           recent.status === 'fulfilled'
@@ -207,12 +239,14 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
           ? "We couldn't load your water log."
           : goalLoadFailed
             ? "We couldn't load your water goal."
-            : historyMissing || recent.status === 'rejected'
-              ? "Some earlier days couldn't be loaded."
-              : null,
+            : day.held().length > 0
+              ? SOME_HELD
+              : historyMissing || recent.status === 'rejected'
+                ? "Some earlier days couldn't be loaded."
+                : null,
       });
     },
-    [repository, dayList],
+    [repository, lists],
   );
   const reload = useCallback(() => load(logDateRef.current), [load]);
 
@@ -232,18 +266,32 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
   });
 
   const changeDay = useCallback(
-    async (logDate: LogDate, change: (current: WaterEntry[]) => WaterEntry[] | null): Promise<boolean> => {
+    async (logDate: LogDate, change: (current: WaterEntry[]) => WaterEntry[]): Promise<boolean> => {
+      const day = lists.day(logDate);
+      const show = () => {
+        const entries = day.peek();
+        if (entries && logDateRef.current === logDate) {
+          dispatch({ type: 'setEntries', entries, someHeld: day.held().length > 0 });
+        }
+      };
       try {
-        const next = await dayList(logDate).update(change);
-        if (next === null) return false;
-        if (logDateRef.current === logDate) dispatch({ type: 'setEntries', entries: next });
+        await day.update(change);
+        show();
         return true;
-      } catch {
-        dispatch({ type: 'setError', message: "We couldn't save that. Nothing was changed." });
-        return false;
+      } catch (error) {
+        show();
+        return fail(failureMessage(error, "We couldn't save that. Nothing was changed."));
       }
     },
-    [dayList],
+    [lists, fail],
+  );
+
+  /** The day an entry is on: the one showing, or one shown earlier, for an edit begun before the day changed. */
+  const dayOf = useCallback(
+    (id: string) =>
+      [logDateRef.current, ...lists.days.keys()].find((day) => lists.days.get(day)?.peek()?.some((entry) => entry.id === id)) ??
+      logDateRef.current,
+    [lists],
   );
 
   const addEntry = useCallback(
@@ -253,26 +301,26 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
 
   const updateEntry = useCallback(
     (id: string, changes: Partial<Omit<WaterEntry, 'id' | 'logDate'>>) =>
-      changeDay(logDateRef.current, (current) =>
-        current.some((entry) => entry.id === id)
-          ? current.map((entry) => (entry.id === id ? { ...entry, ...changes } : entry))
-          : null,
-      ),
-    [changeDay],
+      changeDay(dayOf(id), (current) => {
+        requireEntry(current, id);
+        return current.map((entry) => (entry.id === id ? { ...entry, ...changes } : entry));
+      }),
+    [changeDay, dayOf],
   );
 
   const removeEntry = useCallback(
     (id: string) =>
-      changeDay(logDateRef.current, (current) =>
-        current.some((entry) => entry.id === id) ? current.filter((entry) => entry.id !== id) : null,
-      ),
-    [changeDay],
+      changeDay(dayOf(id), (current) => {
+        requireEntry(current, id);
+        return current.filter((entry) => entry.id !== id);
+      }),
+    [changeDay, dayOf],
   );
 
   const restoreEntry = useCallback(
     (entry: WaterEntry, index: number) =>
       changeDay(entry.logDate, (current) => {
-        if (current.some((existing) => existing.id === entry.id)) return null;
+        if (current.some((existing) => existing.id === entry.id)) throw new RefusedError('That entry is already there.');
         const next = [...current];
         next.splice(Math.min(Math.max(index, 0), next.length), 0, entry);
         return next;
@@ -283,15 +331,14 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
   const setGoal = useCallback(
     async (goal: WaterGoal) => {
       try {
-        await repository.saveGoal(goal);
+        await lists.goal.update(() => [goal]);
         dispatch({ type: 'setGoal', goal });
         return true;
-      } catch {
-        dispatch({ type: 'setError', message: "We couldn't save your water goal." });
-        return false;
+      } catch (error) {
+        return fail(failureMessage(error, "We couldn't save your water goal. Nothing was changed."));
       }
     },
-    [repository],
+    [lists, fail],
   );
 
   const setUnit = useCallback(
@@ -306,11 +353,10 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
         dispatch({ type: 'setPreferences', preferences: next });
         return true;
       } catch {
-        dispatch({ type: 'setError', message: "We couldn't save your unit preference." });
-        return false;
+        return fail("We couldn't save your unit preference.");
       }
     },
-    [repository],
+    [repository, fail],
   );
 
   const selectDate = useCallback(
@@ -322,8 +368,8 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
   );
 
   const value = useMemo<WaterContextValue>(
-    () => ({ ...state, addEntry, updateEntry, removeEntry, restoreEntry, setGoal, setUnit, reload, selectDate }),
-    [state, addEntry, updateEntry, removeEntry, restoreEntry, setGoal, setUnit, reload, selectDate],
+    () => ({ ...state, addEntry, updateEntry, removeEntry, restoreEntry, setGoal, setUnit, lastFailure, reload, selectDate }),
+    [state, addEntry, updateEntry, removeEntry, restoreEntry, setGoal, setUnit, lastFailure, reload, selectDate],
   );
 
   return <WaterContext.Provider value={value}>{children}</WaterContext.Provider>;

@@ -5,15 +5,17 @@
  * never repaired, and kept on disk. A collection that cannot be read at all
  * rejects — it is never reported as "no Journey yet".
  *
- * **One active Journey** is enforced on write by the domain. Should a store
- * ever hold two, only the most recently created is treated as active; the
- * others are shown nowhere and kept on disk.
+ * **One active Journey.** A new one can only be started once the last has
+ * finished, so an unfinished Journey that another came after is a
+ * contradiction, however it got there. It is held: kept on disk, reported,
+ * and never active — including after the newer one finishes, which is why
+ * this is decided by comparing with *every* Journey and not only active ones.
  */
 
 import { isValidLogDate } from '../../daily/dates';
 import { isNonEmptyString, isRecord } from '../../daily/guards';
-import { readRecords, saveRecords, sortUniqueWith, type RecordSorter } from '../../daily/storage';
-import { JOURNEY_NAME_MAX, type Journey, type JourneyExtension } from '../model/journeys';
+import { readRecords, saveRecords, type RecordRules } from '../../daily/storage';
+import { JOURNEY_NAME_MAX, journeyExtensions, type Journey, type JourneyExtension } from '../model/journeys';
 import type { JourneyRepository } from './JourneyRepository';
 import { JourneyKeys } from './keys';
 
@@ -29,9 +31,10 @@ export function parseExtension(value: unknown): JourneyExtension | null {
 
 /**
  * Extension history (6.7 correction). Missing → none (every Journey written
- * before the field existed). A malformed entry is dropped on its own — never
+ * before the field existed). A malformed entry is left out on its own — never
  * repaired, never invented — so one bad history entry cannot cost the user
- * their whole Journey. A non-array value is treated as no history.
+ * their whole Journey, and it stays on disk. A non-array value is treated as
+ * no history.
  */
 function parseExtensions(value: unknown): JourneyExtension[] {
   if (!Array.isArray(value)) return [];
@@ -57,29 +60,38 @@ export function parseJourney(value: unknown): Journey | null {
   return null;
 }
 
-const sortValid = sortUniqueWith(parseJourney);
+const startedAt = (journey: Journey) => Date.parse(journey.createdAt);
 
-const sortJourneys: RecordSorter<Journey> = (stored) => {
-  const { records, held } = sortValid(stored);
-  const active = records
-    .filter((journey) => journey.status === 'active')
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  const extra = new Set(active.slice(1));
-  return { records: records.filter((journey) => !extra.has(journey)), held: [...held, ...extra] };
+const RULES: RecordRules<Journey> = {
+  parse: parseJourney,
+  alsoHold: (journeys) =>
+    journeys.filter(
+      (journey) =>
+        journey.status === 'active' &&
+        journeys.some(
+          (other) =>
+            startedAt(other) > startedAt(journey) ||
+            // Two unfinished ones from the same instant: neither is clearly the one.
+            (other !== journey && other.status === 'active' && startedAt(other) === startedAt(journey)),
+        ),
+    ),
 };
 
 export const asyncStorageJourneyRepository: JourneyRepository = {
-  getJourneys: () => readRecords(JourneyKeys.journeys, sortJourneys),
+  getJourneys: (onHeld) => readRecords(JourneyKeys.journeys, RULES, onHeld),
 
-  /**
-   * A stored Journey missing from `journeys` is kept, not deleted: VITA has no
-   * way to delete a Journey, so a missing one is one the app did not load.
-   */
-  saveJourneys: (journeys) => {
-    const saving = new Set(journeys.map((journey) => journey.id));
-    return saveRecords(JourneyKeys.journeys, journeys, (stored) => {
-      const { records, held } = sortValid(stored);
-      return { records, held: [...held, ...records.filter((journey) => !saving.has(journey.id))] };
-    });
+  async saveJourneys(journeys) {
+    const stored = await readRecords(JourneyKeys.journeys, RULES);
+    const missing = stored.filter((journey) => !journeys.some((saving) => saving.id === journey.id));
+    for (const was of stored) {
+      const saving = journeys.find((journey) => journey.id === was.id);
+      if (!saving) continue;
+      const kept = new Set(journeyExtensions(saving).map((extension) => extension.id));
+      const reopened = was.status === 'completed' && saving.status !== 'completed';
+      if (reopened || journeyExtensions(was).some((extension) => !kept.has(extension.id))) {
+        throw new Error('saveJourneys: an out-of-date Journey would replace a newer one');
+      }
+    }
+    await saveRecords(JourneyKeys.journeys, [...journeys, ...missing], RULES);
   },
 };

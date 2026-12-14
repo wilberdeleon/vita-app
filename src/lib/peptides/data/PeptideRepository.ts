@@ -4,13 +4,13 @@
  * where the data lives.
  */
 
-import type { LogDate } from '../../daily';
+import type { DayProblemListener, HeldListener, LogDate } from '../../daily';
 import type { RoutineDayStatus } from '../model/routine';
 import type { PeptideDefinition, PeptideLogEntry, PeptideSetup } from '../model/types';
 
 export interface PeptideRepository {
   /** Every setup, active and inactive. `[]` before the user has made one. */
-  getSetups(): Promise<PeptideSetup[]>;
+  getSetups(onHeld?: HeldListener): Promise<PeptideSetup[]>;
 
   saveSetups(setups: PeptideSetup[]): Promise<void>;
 
@@ -18,7 +18,7 @@ export interface PeptideRepository {
    * Definitions the user created. Stored separately from setups so a custom
    * compound stays reusable across several setups and survives deleting one.
    */
-  getCustomDefinitions(): Promise<PeptideDefinition[]>;
+  getCustomDefinitions(onHeld?: HeldListener): Promise<PeptideDefinition[]>;
 
   saveCustomDefinitions(definitions: PeptideDefinition[]): Promise<void>;
 
@@ -32,7 +32,7 @@ export interface PeptideRepository {
    */
 
   /** One day's administrations. `[]` for a day that was never written. */
-  getLogs(logDate: LogDate): Promise<PeptideLogEntry[]>;
+  getLogs(logDate: LogDate, onHeld?: HeldListener): Promise<PeptideLogEntry[]>;
 
   /** Replaces the day wholesale. Callers pass the full post-mutation array. */
   saveLogs(logDate: LogDate, entries: PeptideLogEntry[]): Promise<void>;
@@ -44,7 +44,7 @@ export interface PeptideRepository {
    * enumerates keys: gaps are normal — nobody logs every day — and counting
    * backwards from today would read nothing on every skipped one.
    */
-  getRecentLogs(maxDays: number, onUnreadable?: (logDate: LogDate) => void): Promise<PeptideLogEntry[]>;
+  getRecentLogs(maxDays: number, onProblem?: DayProblemListener): Promise<PeptideLogEntry[]>;
 
   /**
    * ── Routine day statuses (slice 3.9) ─────────────────────────────────
@@ -56,11 +56,11 @@ export interface PeptideRepository {
    * A day with no record means the user has not answered — that absence is
    * the model, so there is nothing here that writes an "unconfirmed" value.
    */
-  getRoutineStatuses(logDate: LogDate): Promise<RoutineDayStatus[]>;
+  getRoutineStatuses(logDate: LogDate, onHeld?: HeldListener): Promise<RoutineDayStatus[]>;
 
   saveRoutineStatuses(logDate: LogDate, statuses: RoutineDayStatus[]): Promise<void>;
 
-  getRecentRoutineStatuses(maxDays: number, onUnreadable?: (logDate: LogDate) => void): Promise<RoutineDayStatus[]>;
+  getRecentRoutineStatuses(maxDays: number, onProblem?: DayProblemListener): Promise<RoutineDayStatus[]>;
 
   /**
    * ── Historical reads (slice 5.5B) ────────────────────────────────────
@@ -74,9 +74,9 @@ export interface PeptideRepository {
    * recorded was already on disk — the sixty-day limit was always a loading
    * decision, never a retention one.
    */
-  getLogsInRange(startDate: LogDate, endDate: LogDate): Promise<PeptideLogEntry[]>;
+  getLogsInRange(startDate: LogDate, endDate: LogDate, onProblem?: DayProblemListener): Promise<PeptideLogEntry[]>;
 
-  getRoutineStatusesInRange(startDate: LogDate, endDate: LogDate): Promise<RoutineDayStatus[]>;
+  getRoutineStatusesInRange(startDate: LogDate, endDate: LogDate, onProblem?: DayProblemListener): Promise<RoutineDayStatus[]>;
 
   /**
    * The oldest day with any peptide history, across logs and statuses, or
