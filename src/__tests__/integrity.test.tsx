@@ -1154,3 +1154,307 @@ describe('after a change that stopped halfway', () => {
     );
   });
 });
+
+/**
+ * The final integrity contract. Every change to administrations and routine
+ * days is based on what its screen was showing; if the stored records have
+ * moved on, the newer ones win and the change is refused. Two app copies
+ * stand in for an out-of-date screen.
+ */
+describe('a change based on something out of date', () => {
+  const STALE = /has changed since|already recorded|no longer there/;
+  const everything = async () =>
+    Object.fromEntries(
+      await Promise.all(
+        [TODAY, YESTERDAY].flatMap((day) => [logKey(day), dayKey(day)]).map(async (key) => [key, await raw(key)] as const),
+      ),
+    );
+  const amounts = async (day = TODAY) =>
+    ((await stored(logKey(day))) as unknown as { amount: { authoredAmount: number } }[]).map((entry) => entry.amount.authoredAmount);
+  const answerOf = async (setupId = setup.id) =>
+    ((await stored(dayKey(TODAY))) as unknown as { id: string; setupId: string; state: string; linkedLogId?: string }[]).filter(
+      (status) => status.setupId === setupId,
+    );
+  const bystander = administration('bystander', TODAY, other.id, 4);
+  const bystanderAnswer = taken('bystander', TODAY, other.id);
+
+  /** `stale` still shows what was stored before `fresh` changed it. */
+  async function twoScreens(logs: object[], answers: object[]) {
+    await put(SETUPS, [setup, other]);
+    await put(logKey(TODAY), [bystander, ...logs]);
+    await put(dayKey(TODAY), [bystanderAnswer, ...answers]);
+    const fresh = await launch();
+    const stale = await launch();
+    return { fresh: fresh.app, stale: stale.app };
+  }
+  const ok = async <T,>(task: () => Promise<T>) => {
+    const result = await run(task);
+    expect(result).toBeTruthy();
+    return result!;
+  };
+
+  describe('F1: clearing a day', () => {
+    it('never removes a dose recorded since, and the next try acts on what is there now', async () => {
+      const { fresh, stale } = await twoScreens([administration('first')], [taken('first')]);
+      await ok(() => fresh().peptides.clearRoutineDay(setup.id, TODAY));
+      const second = await ok(() => fresh().peptides.markTaken(setup.id, dose()));
+      expect(second!.id).not.toBe('first');
+      const before = await everything();
+      expect(stale().peptides.logsForSetup(setup.id).map((entry) => entry.id)).toEqual(['first']);
+
+      expect(await run(() => stale().peptides.clearRoutineDay(setup.id, TODAY))).toBeNull();
+      expect(stale().peptides.error).toMatch(STALE);
+      expect(await everything()).toEqual(before);
+      // Refreshed, so what is cleared next is what is being looked at.
+      expect(stale().peptides.logsForSetup(setup.id).map((entry) => entry.id)).toEqual([second!.id]);
+      expect((await ok(() => stale().peptides.clearRoutineDay(setup.id, TODAY))).log?.id).toBe(second!.id);
+      expect(await stored(logKey(TODAY))).toEqual([bystander]);
+      expect(await stored(dayKey(TODAY))).toEqual([bystanderAnswer]);
+    });
+
+    it.each([
+      ['the dose was edited', (app: App) => app.peptides.updateLog('first', { ...dose(), authoredAmount: 3 })],
+      ['the dose was deleted', (app: App) => app.peptides.deleteLog('first')],
+      [
+        'the answer became Skipped',
+        async (app: App) => (await app.peptides.clearRoutineDay(setup.id, TODAY)) && app.peptides.markSkipped(setup.id, TODAY),
+      ],
+    ])('is refused when %s since', async (_what, change) => {
+      const { fresh, stale } = await twoScreens([administration('first')], [taken('first')]);
+      await ok(() => change(fresh()));
+      const before = await everything();
+      expect(await run(() => stale().peptides.clearRoutineDay(setup.id, TODAY))).toBeNull();
+      expect(stale().peptides.error).toMatch(STALE);
+      expect(await everything()).toEqual(before);
+    });
+
+    it('does not finish another screen’s stopped clear on a dose this one never showed', async () => {
+      const { fresh, stale } = await twoScreens([], []);
+      const added = await ok(() => fresh().peptides.markTaken(setup.id, dose()));
+      const repairs = [
+        // The answer goes; the dose stays; the answer cannot come back.
+        breakStorage('setItem', (key) => key === logKey(TODAY)),
+        landThenReject('setItem', (key) => key === dayKey(TODAY)),
+      ];
+      expect(await run(() => fresh().peptides.clearRoutineDay(setup.id, TODAY))).toBeNull();
+      repairs.reverse().forEach((repair) => repair());
+      const before = await everything();
+      expect(await ids(logKey(TODAY))).toEqual(['bystander', added!.id]);
+      expect(await run(() => stale().peptides.clearRoutineDay(setup.id, TODAY))).toBeNull();
+      expect(await everything()).toEqual(before);
+    });
+
+    it('is refused when the screen showed no answer and there is one', async () => {
+      const { fresh, stale } = await twoScreens([], []);
+      await ok(() => fresh().peptides.markTaken(setup.id, dose()));
+      const before = await everything();
+      expect(await run(() => stale().peptides.clearRoutineDay(setup.id, TODAY))).toBeNull();
+      expect(await everything()).toEqual(before);
+    });
+  });
+
+  describe('F2: editing and deleting a dose', () => {
+    const noted = { ...dose(), notes: 'felt fine' };
+
+    it.each([
+      ['an edit on the same day', (app: App) => app.peptides.updateLog('first', noted)],
+      ['an edit that moves it', (app: App) => app.peptides.updateLog('first', dose(YESTERDAY))],
+      ['a delete', (app: App) => app.peptides.deleteLog('first')],
+    ])('%s never undoes an amount saved since', async (_what, change) => {
+      const { fresh, stale } = await twoScreens([administration('first')], []);
+      await ok(() => fresh().peptides.updateLog('first', { ...dose(), authoredAmount: 3 }));
+      const before = await everything();
+      expect(await run(() => change(stale()))).toBe(false);
+      expect(stale().peptides.error).toMatch(STALE);
+      expect(await everything()).toEqual(before);
+      expect(await amounts()).toEqual([4, 3]);
+      expect(stale().peptides.findLog('first')?.amount.authoredAmount).toBe(3);
+    });
+
+    it.each([
+      ['an edit', (app: App) => app.peptides.updateLog('first', noted)],
+      ['a move to the same day', (app: App) => app.peptides.updateLog('first', { ...dose(YESTERDAY), notes: 'other' })],
+      ['a delete', (app: App) => app.peptides.deleteLog('first')],
+    ])('%s is refused after the dose was moved', async (_what, change) => {
+      const { fresh, stale } = await twoScreens([administration('first')], []);
+      await ok(() => fresh().peptides.updateLog('first', dose(YESTERDAY)));
+      const before = await everything();
+      expect(await run(() => change(stale()))).toBe(false);
+      expect(await everything()).toEqual(before);
+    });
+
+    it('an edit never brings back a deleted dose', async () => {
+      const { fresh, stale } = await twoScreens([administration('first')], []);
+      await ok(() => fresh().peptides.deleteLog('first'));
+      expect(await run(() => stale().peptides.updateLog('first', noted))).toBe(false);
+      expect(await stored(logKey(TODAY))).toEqual([bystander]);
+    });
+
+    it('the snapshot a screen opened with is what counts, even once its list has refreshed', async () => {
+      const { fresh } = await twoScreens([administration('first')], []);
+      const opened = fresh().peptides.findLog('first')!;
+      await ok(() => fresh().peptides.updateLog('first', { ...dose(), authoredAmount: 3 }));
+      const before = await everything();
+      expect(await run(() => fresh().peptides.updateLog('first', noted, opened))).toBe(false);
+      expect(await run(() => fresh().peptides.deleteLog('first', opened))).toBe(false);
+      expect(await everything()).toEqual(before);
+    });
+
+    it('the same edit twice is the same as once', async () => {
+      const { fresh, stale } = await twoScreens([administration('first')], []);
+      await ok(() => fresh().peptides.updateLog('first', noted));
+      const before = await everything();
+      expect(await run(() => stale().peptides.updateLog('first', noted))).toBe(true);
+      expect(await everything()).toEqual(before);
+    });
+
+    it('a delete undone twice, with a move between, leaves one', async () => {
+      const { fresh } = await twoScreens([administration('first')], []);
+      const deleted = fresh().peptides.findLog('first')!;
+      await ok(() => fresh().peptides.deleteLog('first'));
+      await ok(() => fresh().peptides.restoreLog(deleted));
+      await ok(() => fresh().peptides.updateLog('first', dose(YESTERDAY)));
+      const before = await everything();
+      expect(await run(() => fresh().peptides.restoreLog(deleted))).toBe(false);
+      expect(await everything()).toEqual(before);
+    });
+
+    it('neither copy of a half-moved dose is deleted by a screen that knows of only one', async () => {
+      const { fresh, stale } = await twoScreens([administration('first')], []);
+      const repairs = [
+        // The old day keeps its copy, and the new one cannot be taken back.
+        breakStorage('setItem', (key) => key === logKey(TODAY)),
+        breakStorage('removeItem', (key) => key === logKey(YESTERDAY)),
+      ];
+      expect(await run(() => fresh().peptides.updateLog('first', dose(YESTERDAY)))).toBe(false);
+      repairs.reverse().forEach((repair) => repair());
+      const before = await everything();
+      expect(await ids(logKey(YESTERDAY))).toEqual(['first']);
+      expect(await run(() => stale().peptides.deleteLog('first'))).toBe(false);
+      expect(await everything()).toEqual(before);
+      // The move can still be finished, from either screen.
+      await ok(() => stale().peptides.updateLog('first', dose(YESTERDAY)));
+      expect(await stored(logKey(TODAY))).toEqual([bystander]);
+      expect(await ids(logKey(YESTERDAY))).toEqual(['first']);
+    });
+  });
+
+  describe('F3: answering a day', () => {
+    it('Taken never replaces a Skipped recorded since', async () => {
+      const { fresh, stale } = await twoScreens([], []);
+      await ok(() => fresh().peptides.markSkipped(setup.id, TODAY));
+      const before = await everything();
+      expect(await run(() => stale().peptides.markTaken(setup.id, dose()))).toBeNull();
+      expect(stale().peptides.error).toMatch(STALE);
+      expect(await everything()).toEqual(before);
+    });
+
+    it('neither Taken nor Skipped answers a day whose shown answer was cleared since', async () => {
+      const { fresh, stale } = await twoScreens([], [{ ...taken('x'), state: 'skipped', linkedLogId: undefined }]);
+      await ok(() => fresh().peptides.clearRoutineDay(setup.id, TODAY));
+      const before = await everything();
+      expect(await run(() => stale().peptides.markTaken(setup.id, dose()))).toBeNull();
+      expect(await everything()).toEqual(before);
+    });
+
+    it('Skipped never replaces a Taken recorded since', async () => {
+      const { fresh, stale } = await twoScreens([], []);
+      await ok(() => fresh().peptides.markTaken(setup.id, dose()));
+      const before = await everything();
+      expect(await run(() => stale().peptides.markSkipped(setup.id, TODAY))).toBe(false);
+      expect(await everything()).toEqual(before);
+    });
+
+    it('the same answer from two screens is one answer', async () => {
+      const { fresh, stale } = await twoScreens([], []);
+      const first = await ok(() => fresh().peptides.markTaken(setup.id, dose()));
+      const before = await everything();
+      expect((await run(() => stale().peptides.markTaken(setup.id, dose())))?.id).toBe(first!.id);
+      expect(await everything()).toEqual(before);
+    });
+
+    /** Skipped is shown and stored; Taken over it saves the dose, then neither the answer nor the undo. */
+    async function strandedOverSkipped() {
+      const { fresh } = await twoScreens([], []);
+      await ok(() => fresh().peptides.markSkipped(setup.id, TODAY));
+      let logWrites = 0;
+      const repairs = [
+        breakStorage('setItem', (key) => key === dayKey(TODAY)),
+        breakStorage('setItem', (key) => key === logKey(TODAY) && ++logWrites > 1),
+      ];
+      expect(await run(() => fresh().peptides.markTaken(setup.id, dose()))).toBeNull();
+      repairs.reverse().forEach((repair) => repair());
+      const [, left] = await stored(logKey(TODAY));
+      expect(left).toMatchObject({ setupId: setup.id });
+      expect((await answerOf()).map((status) => status.state)).toEqual(['skipped']);
+      await quit();
+      return { app: (await launch()).app, left };
+    }
+
+    it('a dose stranded beside Skipped is still known after it is cleared, and is never duplicated', async () => {
+      const { app, left } = await strandedOverSkipped();
+      await ok(() => app().peptides.clearRoutineDay(setup.id, TODAY));
+      expect(await stored(logKey(TODAY))).toEqual([bystander, left]);
+      await quit();
+      const again = (await launch()).app;
+      expect(await run(() => again().peptides.markTaken(setup.id, { ...dose(), authoredAmount: 9 }))).toBeNull();
+      expect(await run(() => again().peptides.markSkipped(setup.id, TODAY))).toBe(false);
+      expect((await ok(() => again().peptides.markTaken(setup.id, dose())))!.id).toBe(left.id);
+      expect(await stored(logKey(TODAY))).toEqual([bystander, left]);
+      expect(await answerOf()).toEqual([expect.objectContaining({ state: 'taken', linkedLogId: left.id })]);
+      expect(await answerOf(other.id)).toEqual([bystanderAnswer]);
+    });
+
+    it('confirming it directly over Skipped uses it as it is; a different dose is refused', async () => {
+      const { app, left } = await strandedOverSkipped();
+      const before = await everything();
+      expect(await run(() => app().peptides.markTaken(setup.id, { ...dose(), authoredAmount: 9 }))).toBeNull();
+      expect(await everything()).toEqual(before);
+      expect((await ok(() => app().peptides.markTaken(setup.id, dose())))!.id).toBe(left.id);
+      expect(await stored(logKey(TODAY))).toEqual([bystander, left]);
+    });
+
+    it('an Undo of Skipped does not forget it either', async () => {
+      const { app, left } = await strandedOverSkipped();
+      const cleared = await ok(() => app().peptides.clearRoutineDay(setup.id, TODAY));
+      expect(await run(() => app().peptides.restoreRoutineDay(cleared!.status, cleared!.log))).toBe(true);
+      await ok(() => app().peptides.clearRoutineDay(setup.id, TODAY));
+      expect(await run(() => app().peptides.markTaken(setup.id, { ...dose(), authoredAmount: 9 }))).toBeNull();
+      expect(await stored(logKey(TODAY))).toEqual([bystander, left]);
+    });
+
+    it('settling another dose on the day does not forget it', async () => {
+      const { app, left } = await strandedOverSkipped();
+      await ok(() => app().peptides.clearRoutineDay(setup.id, TODAY));
+      // Out of the way while the day is answered with something else, then back.
+      await ok(() => app().peptides.updateLog(left.id, dose(YESTERDAY)));
+      const second = await ok(() => app().peptides.markTaken(setup.id, { ...dose(), authoredAmount: 5 }));
+      await ok(() => app().peptides.updateLog(left.id, dose()));
+      expect((await ok(() => app().peptides.clearRoutineDay(setup.id, TODAY))).log?.id).toBe(second!.id);
+
+      expect((await ok(() => app().peptides.markTaken(setup.id, dose())))!.id).toBe(left.id);
+      expect(await ids(logKey(TODAY))).toEqual(['bystander', left.id]);
+      expect(await answerOf()).toEqual([expect.objectContaining({ state: 'taken', linkedLogId: left.id })]);
+    });
+
+    it('deleting it and undoing the delete does not forget it', async () => {
+      const { app, left } = await strandedOverSkipped();
+      await ok(() => app().peptides.clearRoutineDay(setup.id, TODAY));
+      const shown = app().peptides.findLog(left.id)!;
+      await ok(() => app().peptides.deleteLog(left.id));
+      await ok(() => app().peptides.restoreLog(shown));
+      expect((await ok(() => app().peptides.markTaken(setup.id, dose())))!.id).toBe(left.id);
+      expect(await stored(logKey(TODAY))).toEqual([bystander, left]);
+    });
+
+    it('a screen’s own earlier view of the day is what counts', async () => {
+      const { fresh } = await twoScreens([], []);
+      const opened = fresh().peptides.dayAsShown(setup.id, TODAY);
+      await ok(() => fresh().peptides.markSkipped(setup.id, TODAY));
+      const before = await everything();
+      expect(await run(() => fresh().peptides.markTaken(setup.id, dose(), opened))).toBeNull();
+      expect(await run(() => fresh().peptides.clearRoutineDay(setup.id, TODAY, opened))).toBeNull();
+      expect(await everything()).toEqual(before);
+    });
+  });
+});

@@ -281,6 +281,41 @@ describe('peptide history that cannot be read', () => {
     }
   });
 
+  it('a log screen left open does not save over, or delete, a newer version', async () => {
+    await put(LOG, [entry('a')]);
+    mockParams = { id: 'a' };
+    const { app, tree } = await launch(<PeptideLogDetail />);
+    await type(tree, /^Notes/i, 'old screen');
+    const newer = { authoredAmount: 3, authoredUnit: 'mg' as const, loggedAt: entry('a').loggedAt };
+    await act(async () => void (await app().peptides.updateLog('a', newer)));
+    const before = await raw(LOG);
+
+    await press(tree, 'Save changes');
+    expect(words(tree)).toMatch(/has changed since you opened it/);
+    expect(router.back).not.toHaveBeenCalled();
+    expect(field(tree, /^Notes/i).props.value).toBe('old screen');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await press(tree, 'Delete log');
+    await act(async () => alert.mock.calls[0][2]![1].onPress!());
+    await settle();
+    expect(await raw(LOG)).toBe(before);
+  });
+
+  it('a Taken sheet left open does not replace an answer given since', async () => {
+    mockParams = { id: setup.id };
+    const { app, tree } = await launch(<RoutineDetail />);
+    await press(tree, /^Mark .* as taken$/);
+    await act(async () => void (await app().peptides.markSkipped(setup.id, TODAY)));
+    const before = await raw(DAYS);
+    await type(tree, /^Amount/i, '3');
+    const [confirm] = tree.root.findAll((node) => node.props.label === 'Confirm Taken' && typeof node.props.onPress === 'function');
+    await act(async () => confirm.props.onPress());
+    await settle();
+    expect(words(tree)).toMatch(/has changed since you opened it/);
+    expect(await raw(DAYS)).toBe(before);
+    expect(await raw(LOG)).toBeNull();
+  });
+
   it('after a clear that stopped halfway, says so, and a different dose is refused inside the open sheet', async () => {
     const original = entry('a');
     await put(LOG, [original]);

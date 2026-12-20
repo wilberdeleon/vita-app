@@ -49,7 +49,7 @@ import {
 } from '../model/routine';
 import { applySetupChanges, createPeptideSetup, type PeptideSetupChanges, type PeptideSetupDraft } from '../model/setups';
 import type { PeptideDefinition, PeptideLogDraft, PeptideLogEntry, PeptideSetup } from '../model/types';
-import { createPeptideHistory, type ClearedDay, type HistoryView } from './history';
+import { createPeptideHistory, type ClearedDay, type HistoryView, type SeenDay } from './history';
 
 /**
  * How much history the provider keeps warm.
@@ -168,12 +168,18 @@ export type PeptideContextValue = PeptideState & {
    * A day the user answered has a record; a day they did not has nothing.
    * There is deliberately no way to write "unconfirmed".
    */
+  /**
+   * What a day shows now. A sheet or screen that stays open takes this when it
+   * opens and passes it back as `seen`, so it cannot act on records saved
+   * since. Without `seen`, these use what is showing when they are called.
+   */
+  dayAsShown: (setupId: string, logDate: LogDate) => SeenDay;
   /** Records an administration *and* the status linked to it, in that order. */
-  markTaken: (setupId: string, draft: PeptideLogDraft) => Promise<PeptideLogEntry | null>;
+  markTaken: (setupId: string, draft: PeptideLogDraft, seen?: SeenDay) => Promise<PeptideLogEntry | null>;
   /** Records a deliberate skip. Never creates an administration. */
-  markSkipped: (setupId: string, logDate: LogDate) => Promise<boolean>;
+  markSkipped: (setupId: string, logDate: LogDate, seen?: SeenDay) => Promise<boolean>;
   /** Clears a day's answer, returning what was removed so Undo can replace it. */
-  clearRoutineDay: (setupId: string, logDate: LogDate) => Promise<ClearedDay | null>;
+  clearRoutineDay: (setupId: string, logDate: LogDate, seen?: SeenDay) => Promise<ClearedDay | null>;
   restoreRoutineDay: (status: RoutineDayStatus, log?: PeptideLogEntry) => Promise<boolean>;
   routineStatusFor: (setupId: string, logDate: LogDate) => RoutineDayStatus | undefined;
   /** An answer for this day may be stored but could not be read. */
@@ -188,8 +194,9 @@ export type PeptideContextValue = PeptideState & {
    * from a setup that may have changed since.
    */
   addLog: (setupId: string, draft: PeptideLogDraft) => Promise<PeptideLogEntry | null>;
-  updateLog: (entryId: string, draft: PeptideLogDraft) => Promise<boolean>;
-  deleteLog: (entryId: string) => Promise<boolean>;
+  /** `seen` is the entry as the screen opened it. Refused if it has been changed since. */
+  updateLog: (entryId: string, draft: PeptideLogDraft, seen?: PeptideLogEntry) => Promise<boolean>;
+  deleteLog: (entryId: string, seen?: PeptideLogEntry) => Promise<boolean>;
   /** Re-inserts a deleted entry exactly as it was, for Undo. */
   restoreLog: (entry: PeptideLogEntry) => Promise<boolean>;
   /** Everything recorded for one setup, newest first, within the loaded window. */
@@ -424,11 +431,12 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
   );
 
   const updateLog = useCallback(
-    async (entryId: string, draft: PeptideLogDraft) => (await changeHistory(history.update(entryId, draft))) !== null,
+    async (entryId: string, draft: PeptideLogDraft, seen?: PeptideLogEntry) =>
+      (await changeHistory(history.update(entryId, draft, seen))) !== null,
     [history, changeHistory],
   );
   const deleteLog = useCallback(
-    async (entryId: string) => (await changeHistory(history.remove(entryId))) !== null,
+    async (entryId: string, seen?: PeptideLogEntry) => (await changeHistory(history.remove(entryId, seen))) !== null,
     [history, changeHistory],
   );
   const restoreLog = useCallback(
@@ -516,22 +524,24 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
   /* ── routine day statuses ──────────────────────────────────────────── */
 
   const markTaken = useCallback(
-    async (setupId: string, draft: PeptideLogDraft): Promise<PeptideLogEntry | null> => {
+    async (setupId: string, draft: PeptideLogDraft, seen?: SeenDay): Promise<PeptideLogEntry | null> => {
       const setup = findSetup(setupId);
       if (!setup) {
         fail(new RefusedError("That routine isn't loaded. Nothing was recorded."), '');
         return null;
       }
-      return (await changeHistory(history.markTaken(setup, draft)))?.done ?? null;
+      return (await changeHistory(history.markTaken(setup, draft, seen)))?.done ?? null;
     },
     [findSetup, history, changeHistory, fail],
   );
   const markSkipped = useCallback(
-    async (setupId: string, logDate: LogDate) => (await changeHistory(history.markSkipped(setupId, logDate))) !== null,
+    async (setupId: string, logDate: LogDate, seen?: SeenDay) =>
+      (await changeHistory(history.markSkipped(setupId, logDate, seen))) !== null,
     [history, changeHistory],
   );
   const clearRoutineDay = useCallback(
-    async (setupId: string, logDate: LogDate) => (await changeHistory(history.clearDay(setupId, logDate)))?.done ?? null,
+    async (setupId: string, logDate: LogDate, seen?: SeenDay) =>
+      (await changeHistory(history.clearDay(setupId, logDate, seen)))?.done ?? null,
     [history, changeHistory],
   );
   const restoreRoutineDay = useCallback(
@@ -610,6 +620,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
       completeSetup,
       setRoutineState,
       removeRoutine,
+      dayAsShown: history.shownDay,
       markTaken,
       markSkipped,
       clearRoutineDay,
@@ -640,6 +651,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
       completeSetup,
       setRoutineState,
       removeRoutine,
+      history,
       markTaken,
       markSkipped,
       clearRoutineDay,

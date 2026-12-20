@@ -7,6 +7,19 @@
  * runs alone (`PEPTIDE_HISTORY`), starts from what is stored, and either
  * finishes, puts back what it did, or says that it could do neither.
  *
+ * ## What an action is based on
+ *
+ * Someone acts on what their screen shows. So every change here also carries
+ * **what was seen**: the day's answer and its administration, or the dose as it
+ * was opened. Inside the queue that is compared, contents included, with what
+ * is stored. If it differs, the stored records are newer: they stay, the view
+ * is refreshed, and the change is refused. An id alone proves nothing, because
+ * the record behind it may have been edited. Asking again for what is already
+ * stored succeeds and writes nothing.
+ *
+ * Screens that stay open pass what they opened with. Otherwise it is what this
+ * provider was showing when the change was asked for, not when its turn came.
+ *
  * An answer never has authority over an administration just because it names
  * one. It must be the same routine and the same day; otherwise the
  * administration is left alone.
@@ -25,8 +38,10 @@
  * The same dose confirmed again is answered for as it stands; anything else is
  * refused until the person deletes that dose or confirms it.
  *
- * This is remembered for as long as the app runs, whichever provider asked,
- * and always checked against what is stored. It is gone when the app closes;
+ * Each such dose is remembered by itself, whatever answer the day has or gets,
+ * and only a change that settles that very dose lets go of it. It is remembered
+ * for as long as the app runs, whichever provider asked, and always checked
+ * against what is stored. It is gone when the app closes;
  * finding half-finished changes after that is Phase 2.
  */
 
@@ -49,6 +64,9 @@ import {
 import type { PeptideLogDraft, PeptideLogEntry, PeptideSetup } from '../model/types';
 
 export type ClearedDay = { status: RoutineDayStatus; log?: PeptideLogEntry };
+
+/** One routine's day as a screen showed it: its answer, and the dose that answer created. */
+export type SeenDay = { status?: RoutineDayStatus; log?: PeptideLogEntry };
 
 export type HistoryView = {
   /** Newest first. */
@@ -78,9 +96,23 @@ type UnfinishedDay = { kind: 'taking' | 'clearing' | 'restoring'; log: PeptideLo
  * Shared by the whole app, like the queue: the providers can be mounted again
  * while what they left behind is still on disk.
  */
-const unfinishedDays = new Map<string, UnfinishedDay>();
+const unfinishedDays = new Map<string, Map<string, UnfinishedDay>>();
 /** Doses that may be on two days, with each copy as it was written. */
 const halfMoved = new Map<string, readonly PeptideLogEntry[]>();
+/** Where a dose was last moved to, so an old Undo cannot put a second copy on its first day. */
+const movedTo = new Map<string, LogDate>();
+
+const dayOfRoutine = (setupId: string, day: LogDate) => `${setupId} ${day}`;
+/** Remembers a dose whose change has begun. */
+function begin(unfinished: UnfinishedDay) {
+  const key = dayOfRoutine(unfinished.log.setupId, unfinished.log.logDate);
+  const others = unfinishedDays.get(key) ?? new Map<string, UnfinishedDay>();
+  unfinishedDays.set(key, others.set(unfinished.log.id, unfinished));
+}
+/** Lets go of one dose, because the change it was part of is complete. Any other stays remembered. */
+function settle(log: PeptideLogEntry) {
+  unfinishedDays.get(dayOfRoutine(log.setupId, log.logDate))?.delete(log.id);
+}
 
 /** The same dose rather than another that has its id. What it says may have been edited. */
 const isSameEntry = (a: PeptideLogEntry, b: PeptideLogEntry) =>
@@ -181,17 +213,46 @@ export function createPeptideHistory(repository: PeptideRepository) {
       (entry) => entry.id === status.linkedLogId && entry.setupId === status.setupId && entry.logDate === status.logDate,
     );
   }
-  const dayOfRoutine = (setupId: string, day: LogDate) => `${setupId} ${day}`;
-  /** The dose an unfinished change left on an unanswered day, as it is stored now. */
-  function leftBehind(setupId: string, day: LogDate, recorded: readonly PeptideLogEntry[]) {
-    const unfinished = unfinishedDays.get(dayOfRoutine(setupId, day));
-    const log = unfinished && recorded.find((entry) => isSameEntry(entry, unfinished.log));
-    return log ? { ...unfinished, log, untouched: sameRecord(log, unfinished.log) } : null;
+  /** Doses that unfinished changes left on this day and that its answer does not account for, as stored now. */
+  function leftBehind(setupId: string, day: LogDate, recorded: readonly PeptideLogEntry[], answer?: RoutineDayStatus) {
+    return [...(unfinishedDays.get(dayOfRoutine(setupId, day))?.values() ?? [])].flatMap((unfinished) => {
+      const log = recorded.find((entry) => isSameEntry(entry, unfinished.log));
+      if (!log || (answer?.state === 'taken' && answer.linkedLogId === log.id)) return [];
+      return [{ ...unfinished, log, untouched: sameRecord(log, unfinished.log) }];
+    });
   }
+  /** Throws unless the day still has the answer, and the dose behind it, that was seen. */
+  function requireAsSeen(seen: SeenDay, answer: RoutineDayStatus | undefined, recorded: readonly PeptideLogEntry[]) {
+    if (!sameRecord(seen.status, answer) || !sameRecord(seen.log, answer && administrationFor(answer, recorded))) {
+      throw new RefusedError(DAY_CHANGED);
+    }
+  }
+  const DAY_CHANGED = 'This day has changed since you opened it. Nothing was changed. Check it before trying again.';
+  const LOG_CHANGED =
+    'This log has changed since you opened it. Nothing was changed. Go back and open it again to see the latest.';
   const UNRESOLVED =
     "A dose from an unfinished change is still saved on this day, so nothing was changed. Confirm Taken with that dose's details, or delete it first.";
   const GONE = 'That log is no longer there. Nothing was changed.';
 
+  const shownLog = (id: string) => logs.find((entry) => entry.id === id);
+  function shownDay(setupId: string, day: LogDate): SeenDay {
+    const status = statusFor(answers, setupId, day);
+    const log =
+      status?.state === 'taken'
+        ? logs.find((entry) => entry.id === status.linkedLogId && entry.setupId === setupId && entry.logDate === day)
+        : undefined;
+    return { status, log };
+  }
+  /** An Undo may come after the dose was already put back, and then moved. */
+  async function requireNotElsewhere(log: PeptideLogEntry) {
+    const days = new Set([...shownDays(log.id), movedTo.get(log.id) ?? log.logDate]);
+    days.delete(log.logDate);
+    for (const day of days) {
+      const stored = await logsOn(day).loadNow();
+      showLogs(day);
+      if (stored.some((entry) => entry.id === log.id)) throw new RefusedError(LOG_CHANGED);
+    }
+  }
   const shownDays = (id: string) => [...new Set(logs.filter((entry) => entry.id === id).map((entry) => entry.logDate))];
 
   /* ── operations ── */
@@ -208,6 +269,9 @@ export function createPeptideHistory(repository: PeptideRepository) {
         unknownAnswers: { everything: answersFailed, days: new Map(unknownDays) },
       };
     },
+
+    /** What is shown for one day now, for a screen that will act on it later. */
+    shownDay,
 
     /** Reads the recent window. A day that cannot be read is reported in the view, not thrown. */
     load: (maxDays: number) =>
@@ -243,12 +307,12 @@ export function createPeptideHistory(repository: PeptideRepository) {
         return entry;
       }),
 
-    update: (id: string, draft: PeptideLogDraft) =>
+    /** Changes the dose that was `seen`, which may move it to another day. */
+    update: (id: string, draft: PeptideLogDraft, seen: PeptideLogEntry | undefined = shownLog(id)) =>
       run(async () => {
         const target = toLogDate(new Date(draft.loggedAt));
         const left = halfMoved.get(id) ?? [];
-        const shown = logs.find((entry) => entry.id === id);
-        const places = new Set([...shownDays(id), target, ...left.map((entry) => entry.logDate)]);
+        const places = new Set([...shownDays(id), ...(seen ? [seen.logDate] : []), target, ...left.map((entry) => entry.logDate)]);
         const found: PeptideLogEntry[] = [];
         for (const day of places) {
           const entry = (await logsOn(day).loadNow()).find((candidate) => candidate.id === id);
@@ -256,10 +320,16 @@ export function createPeptideHistory(repository: PeptideRepository) {
           if (entry) found.push(entry);
           if (holds(logsOn(day), 'id', id)) throw new RecordConflictError(day);
         }
-        if (found.length === 0) throw new RefusedError(GONE);
+        if (found.length === 0 || !seen) throw new RefusedError(GONE);
         // A second copy is this dose's own only if an unfinished move wrote it.
         const ours = found.length === 1 || found.every((entry) => left.some((copy) => sameRecord(copy, entry)));
-        if (!ours || found.some((entry) => shown && !isSameEntry(entry, shown))) throw new RecordConflictError(target);
+        if (!ours || found.some((entry) => !isSameEntry(entry, seen))) throw new RecordConflictError(target);
+        if (!found.some((entry) => sameRecord(entry, seen))) {
+          // Already saved exactly as asked, by this change or the same one elsewhere.
+          if (found.length > 1 || !sameDose(found[0], applyLogChanges(found[0], draft))) throw new RefusedError(LOG_CHANGED);
+          halfMoved.delete(id);
+          return;
+        }
 
         const updated = applyLogChanges(found[0], draft);
         const leaving = found.map((entry) => entry.logDate).filter((day) => day !== target);
@@ -288,32 +358,37 @@ export function createPeptideHistory(repository: PeptideRepository) {
           }
         }
         halfMoved.delete(id);
+        if (leaving.length > 0) movedTo.set(id, target);
       }),
 
-    remove: (id: string) =>
+    /** Deletes the dose that was `seen`, and only if it is still what was seen. */
+    remove: (id: string, seen: PeptideLogEntry | undefined = shownLog(id)) =>
       run(async () => {
-        const days = shownDays(id);
-        if (days.length === 0) throw new RefusedError(GONE);
-        if (days.length > 1) throw new RecordConflictError(days[0]);
-        const [day] = days;
-        const shown = logs.find((entry) => entry.id === id)!;
-        await writeLogs(day, (current) => {
-          const stored = current.find((entry) => entry.id === id);
-          if (!stored) throw new RefusedError(GONE);
-          if (!isSameEntry(stored, shown)) throw new RecordConflictError(day);
-          return withoutLog(id)(current);
-        });
+        if (!seen) throw new RefusedError(GONE);
+        // All the days it may be on, including ones only another provider knows of.
+        const places = new Set([seen.logDate, ...shownDays(id), ...(halfMoved.get(id) ?? []).map((copy) => copy.logDate)]);
+        const found: PeptideLogEntry[] = [];
+        for (const day of places) {
+          found.push(...(await logsOn(day).loadNow()).filter((entry) => entry.id === id));
+          showLogs(day);
+        }
+        if (found.length === 0) throw new RefusedError(GONE);
+        // Which of two was meant is not clear, so neither goes.
+        if (found.length > 1 || !isSameEntry(found[0], seen)) throw new RecordConflictError(seen.logDate);
+        if (!sameRecord(found[0], seen)) throw new RefusedError(LOG_CHANGED);
+        await writeLogs(seen.logDate, withoutLog(id));
       }),
 
     /** Puts a deleted entry back exactly as it was — no new id, no new dates. */
     restore: (entry: PeptideLogEntry) =>
-      run(() =>
-        writeLogs(entry.logDate, (current) => {
+      run(async () => {
+        await requireNotElsewhere(entry);
+        await writeLogs(entry.logDate, (current) => {
           const occupant = current.find((other) => other.id === entry.id);
           if (occupant && !sameRecord(occupant, entry)) throw new RecordConflictError(entry.logDate);
           return occupant ? current : [...current, entry];
-        }),
-      ),
+        });
+      }),
 
     /**
      * Recording that a scheduled administration happened.
@@ -326,27 +401,30 @@ export function createPeptideHistory(repository: PeptideRepository) {
      *
      * A day has one answer, so confirming it again with the same dose returns
      * what is already recorded, and with a different one is refused. A dose an
-     * unfinished change left here is treated the same way.
+     * unfinished change left here is treated the same way. It may replace a
+     * *Skipped* that was seen, never one recorded since.
      */
-    markTaken: (setup: PeptideSetup, draft: PeptideLogDraft) =>
+    markTaken: (
+      setup: PeptideSetup,
+      draft: PeptideLogDraft,
+      seen: SeenDay = shownDay(setup.id, toLogDate(new Date(draft.loggedAt))),
+    ) =>
       run(async () => {
         const created = createLogEntry(setup, draft);
         const day = created.logDate;
-        const key = dayOfRoutine(setup.id, day);
         const { recorded, answered } = await read(day);
         requireKnownAnswer(setup.id, day);
         const answer = statusFor(answered, setup.id, day);
         const already = answer && administrationFor(answer, recorded);
-        if (already) {
-          if (sameDose(already, created)) return already;
-          throw new RefusedError('This day is already recorded as taken. Nothing was changed.');
-        }
+        if (already && sameDose(already, created)) return already;
+        requireAsSeen(seen, answer, recorded);
+        if (already) throw new RefusedError('This day is already recorded as taken. Nothing was changed.');
 
-        const left = answer ? null : leftBehind(setup.id, day, recorded);
-        if (left && !sameDose(left.log, created)) throw new RefusedError(UNRESOLVED);
-        const entry = left?.log ?? created;
-        if (!left) {
-          unfinishedDays.set(key, { kind: 'taking', log: entry, status: null });
+        const left = leftBehind(setup.id, day, recorded, answer);
+        if (left.length > 1 || (left[0] && !sameDose(left[0].log, created))) throw new RefusedError(UNRESOLVED);
+        const entry = left[0]?.log ?? created;
+        if (left.length === 0) {
+          begin({ kind: 'taking', log: entry, status: null });
           await writeLogs(day, (current) => [...current, entry]);
         }
         const status = createRoutineStatus(setup.id, day, 'taken', { linkedLogId: entry.id });
@@ -355,10 +433,10 @@ export function createPeptideHistory(repository: PeptideRepository) {
         } catch (error) {
           const stored = answersOn(day).peek();
           // It may have been saved after all; taking the dose out would leave it answering for nothing.
-          if (left || !stored || stored.some((other) => other.id === status.id)) throw error;
+          if (left.length > 0 || !stored || stored.some((other) => other.id === status.id)) throw error;
           await undoAndThrow(error, () => writeLogs(day, withoutLog(entry.id)));
         }
-        unfinishedDays.delete(key);
+        settle(entry);
         return entry;
       }),
 
@@ -369,16 +447,17 @@ export function createPeptideHistory(repository: PeptideRepository) {
      * recorded as taken has to be cleared first. No reason is asked for —
      * VITA has no business interrogating someone about their own body.
      */
-    markSkipped: (setupId: string, day: LogDate) =>
+    markSkipped: (setupId: string, day: LogDate, seen: SeenDay = shownDay(setupId, day)) =>
       run(async () => {
         const { recorded, answered } = await read(day);
         requireKnownAnswer(setupId, day);
         const answer = statusFor(answered, setupId, day);
         if (answer?.state === 'skipped') return;
+        requireAsSeen(seen, answer, recorded);
         if (answer && administrationFor(answer, recorded)) {
           throw new RefusedError('This day is already recorded as taken. Nothing was changed.');
         }
-        if (!answer && leftBehind(setupId, day, recorded)) throw new RefusedError(UNRESOLVED);
+        if (leftBehind(setupId, day, recorded, answer).length > 0) throw new RefusedError(UNRESOLVED);
         await writeAnswers(day, withAnswer(createRoutineStatus(setupId, day, 'skipped')));
       }),
 
@@ -387,22 +466,34 @@ export function createPeptideHistory(repository: PeptideRepository) {
      *
      * **Only an administration this answer created is removed with it.** One
      * logged by hand, or one the answer names by mistake, is never touched.
+     * Both must still be what was seen. Clearing an answer says nothing about a
+     * dose an unfinished change left beside it, so that one stays remembered.
      */
-    clearDay: (setupId: string, day: LogDate): Promise<ClearedDay> =>
-      run(async () => {
-        const key = dayOfRoutine(setupId, day);
+    clearDay: (setupId: string, day: LogDate, seen: SeenDay = shownDay(setupId, day)): Promise<ClearedDay> => {
+      const viewed = logs;
+      return run(async () => {
         const { recorded, answered } = await read(day);
         requireKnownAnswer(setupId, day);
         const stored = statusFor(answered, setupId, day);
-        const left = stored ? null : leftBehind(setupId, day, recorded);
-        // Only a clear that began may be finished, and only on the dose it meant.
-        if (left && !(left.kind === 'clearing' && left.untouched)) throw new RefusedError(UNRESOLVED);
+        // Only a clear that began may be finished: on the answer and the dose it meant, by a screen that shows that dose.
+        const beside = leftBehind(setupId, day, recorded, stored);
+        const left = stored
+          ? undefined
+          : beside.find(
+              (one) =>
+                one.kind === 'clearing' &&
+                one.untouched &&
+                (!seen.status || sameRecord(one.status, seen.status)) &&
+                viewed.some((entry) => sameRecord(entry, one.log)),
+            );
+        if (!left) requireAsSeen(seen, stored, recorded);
+        if (!stored && !left && beside.length > 0) throw new RefusedError(UNRESOLVED);
         const status = stored ?? left?.status;
         if (!status) throw new RefusedError('That day has no answer to clear. Nothing was changed.');
         const log = left?.log ?? administrationFor(status, recorded);
 
         // Before the first write: if that one's outcome is unclear, the dose may already be without its answer.
-        if (log) unfinishedDays.set(key, { kind: 'clearing', log, status });
+        if (log) begin({ kind: 'clearing', log, status });
         if (stored) await writeAnswers(day, (current) => current.filter((other) => other.setupId !== setupId));
         if (log) {
           try {
@@ -412,9 +503,10 @@ export function createPeptideHistory(repository: PeptideRepository) {
             await undoAndThrow(error, () => writeAnswers(day, withAnswer(status)));
           }
         }
-        unfinishedDays.delete(key);
+        if (log) settle(log);
         return log ? { status, log } : { status };
-      }),
+      });
+    },
 
     /**
      * Puts a cleared day back exactly as it was, administration included.
@@ -434,14 +526,16 @@ export function createPeptideHistory(repository: PeptideRepository) {
         if (answer && !sameRecord(answer, status)) {
           throw new RefusedError('That day has been answered again since. Nothing was changed.');
         }
+        if (log) await requireNotElsewhere(log);
         const occupant = log && recorded.find((entry) => entry.id === log.id);
         if (occupant && !sameRecord(occupant, log)) {
           throw new RefusedError('A different dose has taken its place. Nothing was changed.');
         }
 
-        const key = dayOfRoutine(setupId, day);
+        if (log && leftBehind(setupId, day, recorded, status).length > 0) throw new RefusedError(UNRESOLVED);
+
         if (log && !occupant) {
-          if (!answer) unfinishedDays.set(key, { kind: 'restoring', log, status });
+          if (!answer) begin({ kind: 'restoring', log, status });
           await writeLogs(day, (current) => [...current, log]);
         }
         if (!answer) {
@@ -453,7 +547,7 @@ export function createPeptideHistory(repository: PeptideRepository) {
             await undoAndThrow(error, () => writeLogs(day, withoutLog(log.id)));
           }
         }
-        unfinishedDays.delete(key);
+        if (log) settle(log);
       }),
   };
 }

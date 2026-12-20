@@ -148,6 +148,7 @@ export {
   type VialInputs,
 } from './model/dose';
 export type { PastHistory } from './state/PeptideProvider';
+export type { SeenDay } from './state/history';
 export { PEPTIDE_DOMAIN, PeptideKeys } from './data/keys';
 export type { PeptideRepository } from './data/PeptideRepository';
 export { asyncStoragePeptideRepository } from './data/asyncStorageRepository';

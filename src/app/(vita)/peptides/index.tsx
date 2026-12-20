@@ -22,6 +22,7 @@ import {
   usePeptideContext,
   usePeptides,
   type ResolvedSetup,
+  type SeenDay,
   type TodayRoutine as TodayRoutineModel,
 } from '../../../lib/peptides';
 import { palette, spacing, typography } from '../../../theme/tokens';
@@ -72,14 +73,14 @@ import { useTheme } from '../../../theme/ThemeProvider';
  */
 export default function Peptides() {
   const peptides = usePeptides();
-  const { today, markTaken, markSkipped, clearRoutineDay, restoreRoutineDay, logsForSetup, lastFailure, reload } =
+  const { today, dayAsShown, markTaken, markSkipped, clearRoutineDay, restoreRoutineDay, logsForSetup, lastFailure, reload } =
     usePeptideContext();
   const { showToast } = useToast();
   const undo = useUndo();
   const why = () => lastFailure() ?? "We couldn't save that.";
   const { surfaces } = useTheme();
 
-  const [taking, setTaking] = useState<TodayRoutineModel | null>(null);
+  const [taking, setTaking] = useState<(TodayRoutineModel & { seen: SeenDay }) | null>(null);
 
   const openRoutine = (item: ResolvedSetup) =>
     router.push(`/peptides/routine/${encodeURIComponent(item.setup.id)}`);
@@ -324,7 +325,7 @@ export default function Peptides() {
                     )?.loggedAt
                   : undefined
               }
-              onTaken={() => setTaking(item)}
+              onTaken={() => setTaking({ ...item, seen: dayAsShown(item.setup.id, today) })}
               onSkipped={() => void skip(item)}
               onChange={() => void change(item)}
               onOpen={() => openRoutine(item)}
@@ -361,7 +362,7 @@ export default function Peptides() {
           onCancel={() => setTaking(null)}
           onConfirm={async (draft) => {
             const routine = taking;
-            const entry = await markTaken(routine.setup.id, draft);
+            const entry = await markTaken(routine.setup.id, draft, routine.seen);
             // On failure the sheet stays open with what was typed.
             if (entry) setTaking(null);
             // Only on a write that landed — a vibration saying "recorded"

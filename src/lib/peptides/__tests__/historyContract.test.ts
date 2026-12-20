@@ -1,0 +1,180 @@
+/**
+ * The integrity contract of peptide history, checked over generated sequences
+ * rather than chosen ones: two app copies that go out of date, remounts, and
+ * writes that fail, or land and report failure, at any step.
+ *
+ * After every action:
+ *  1. whatever its screen was not showing, exactly as stored, is untouched;
+ *  2. "Nothing was changed" is true;
+ *  3. a routine's day never gains a second dose from answering it.
+ *
+ * Seeds are fixed, so a failure names the sequence that caused it.
+ */
+
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
+);
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { shiftLogDate, todayLogDate } from '../../daily';
+import { failureMessage } from '../../daily/safeList';
+import { sameRecord } from '../../daily/storage';
+import { asyncStoragePeptideRepository as repository } from '../data/asyncStorageRepository';
+import type { RoutineDayStatus } from '../model/routine';
+import { createPeptideSetup } from '../model/setups';
+import type { PeptideLogDraft, PeptideLogEntry } from '../model/types';
+import { createPeptideHistory, type ClearedDay } from '../state/history';
+
+type History = ReturnType<typeof createPeptideHistory>;
+type Snapshot = { logs: PeptideLogEntry[]; answers: RoutineDayStatus[]; text: string };
+
+const DAYS = [todayLogDate(), shiftLogDate(todayLogDate(), -1)];
+const LOG = (day: string) => `vita:v1:peptides:log:${day}`;
+const ANSWERS = (day: string) => `vita:v1:peptides:routine:log:${day}`;
+
+/** A small repeatable generator (mulberry32). */
+function randomFrom(seed: number) {
+  let state = seed;
+  return (below: number) => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return (((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296) * below | 0;
+  };
+}
+
+async function onDisk(): Promise<Snapshot> {
+  // In id order: putting a record back may move it within its list, which means nothing.
+  const read = async <T extends { id: string }>(key: string) =>
+    (JSON.parse((await AsyncStorage.getItem(key)) ?? '[]') as T[]).sort((a, b) => a.id.localeCompare(b.id));
+  const logs = (await Promise.all(DAYS.map((day) => read<PeptideLogEntry>(LOG(day))))).flat();
+  const answers = (await Promise.all(DAYS.map((day) => read<RoutineDayStatus>(ANSWERS(day))))).flat();
+  return { logs, answers, text: JSON.stringify([logs, answers]) };
+}
+
+/** Makes writes fail from the `from`th to the `to`th; when `lands`, they are stored and still report failure. */
+function breakWrites(from: number, to: number, lands: boolean) {
+  let count = 0;
+  const repairs = (['setItem', 'removeItem'] as const).map((method) => {
+    const mock = AsyncStorage[method] as jest.Mock;
+    const working = mock.getMockImplementation()!;
+    mock.mockImplementation(async (...args: unknown[]) => {
+      count += 1;
+      const fails = count >= from && count <= to;
+      if (!fails || lands) await working(...args);
+      if (fails) throw new Error('storage failed');
+    });
+    return () => mock.mockImplementation(working);
+  });
+  return () => repairs.forEach((repair) => repair());
+}
+
+async function play(seed: number, options: { moves: boolean; failures: boolean }) {
+  // The mock remembers every call it was given.
+  for (const method of ['getItem', 'setItem', 'removeItem', 'getAllKeys', 'clear'] as const) (AsyncStorage[method] as jest.Mock).mockClear();
+  await AsyncStorage.clear();
+  const pick = randomFrom(seed);
+  const setups = [0, 1].map(() => createPeptideSetup('catalog:semaglutide', { schedule: { kind: 'daily' } }, new Date(), 'active'));
+  const open = async () => {
+    const history = createPeptideHistory(repository);
+    await history.load(60);
+    return history;
+  };
+  const screens: History[] = [await open(), await open()];
+  const cleared: ClearedDay[] = [];
+  const deleted: PeptideLogEntry[] = [];
+  const trail: string[] = [];
+
+  for (let step = 0; step < 14; step += 1) {
+    const which = pick(2);
+    if (pick(7) === 0) {
+      screens[which] = await open();
+      trail.push(`screen ${which} reopens`);
+      continue;
+    }
+    const screen = screens[which];
+    const view = screen.view();
+    const setup = setups[pick(2)];
+    const day = DAYS[pick(2)];
+    const dose = (on: string, notes?: string): PeptideLogDraft => ({
+      authoredAmount: 2 + pick(2),
+      authoredUnit: 'mg',
+      loggedAt: new Date(`${on}T00:00:01`).toISOString(),
+      notes,
+    });
+    const shown = view.logs[pick(Math.max(view.logs.length, 1))];
+    const actions: [string, (() => Promise<unknown>) | null][] = [
+      ['taken', () => screen.markTaken(setup, dose(day))],
+      ['taken', () => screen.markTaken(setup, dose(day))],
+      ['skipped', () => screen.markSkipped(setup.id, day)],
+      ['clear', async () => cleared.push(await screen.clearDay(setup.id, day))],
+      ['clear', async () => cleared.push(await screen.clearDay(setup.id, day))],
+      ['undo clear', cleared.length ? () => screen.restoreDay(cleared[pick(cleared.length)].status, undefined) : null],
+      ['edit', shown ? () => screen.update(shown.id, dose(shown.logDate, shown.notes)) : null],
+      ['by hand', () => screen.add(setup, dose(day, 'by hand'))],
+    ];
+    if (cleared.length) {
+      const one = cleared[pick(cleared.length)];
+      actions[5] = ['undo clear', () => screen.restoreDay(one.status, one.log)];
+    }
+    if (options.moves && shown) {
+      actions.push(
+        ['move', () => screen.update(shown.id, dose(DAYS[pick(2)], shown.notes))],
+        ['delete', async () => (await screen.remove(shown.id), deleted.push(shown))],
+      );
+      if (deleted.length) {
+        const one = deleted[pick(deleted.length)];
+        actions.push(['undo delete', () => screen.restore(one)]);
+      }
+    }
+    const [name, act] = actions[pick(actions.length)];
+    if (!act) continue;
+
+    const before = await onDisk();
+    const first = 1 + pick(3);
+    const repair = options.failures && pick(3) === 0 ? breakWrites(first, first + pick(3), pick(3) === 0) : null;
+    let refusal: string | null = null;
+    try {
+      await act();
+    } catch (error) {
+      refusal = failureMessage(error, 'Nothing was changed.');
+    } finally {
+      repair?.();
+    }
+    const after = await onDisk();
+    trail.push(`screen ${which} ${name} ${day}${repair ? ' (writes fail)' : ''}: ${refusal ?? 'done'}`);
+    const story = () => `seed ${seed}\n${trail.join('\n')}\nbefore ${before.text}\nafter ${after.text}`;
+
+    if (refusal?.includes('Nothing was changed') && after.text !== before.text) throw new Error(`Said nothing changed.\n${story()}`);
+
+    const kept = (record: object, list: object[]) => list.some((other) => sameRecord(other, record));
+    for (const log of before.logs) {
+      // Two copies of one dose are an unfinished move, which either screen may finish.
+      const halfMoved = before.logs.filter((other) => other.id === log.id).length > 1;
+      if (!halfMoved && !kept(log, view.logs) && !kept(log, after.logs)) throw new Error(`Changed an unseen dose.\n${story()}`);
+    }
+    for (const answer of before.answers) {
+      if (!kept(answer, view.routineStatuses) && !kept(answer, after.answers)) throw new Error(`Changed an unseen answer.\n${story()}`);
+    }
+    if (!options.moves) {
+      for (const { id } of setups) {
+        for (const on of DAYS) {
+          const doses = after.logs.filter((log) => log.setupId === id && log.logDate === on && log.notes !== 'by hand');
+          if (doses.length > 1) throw new Error(`Answered one day with two doses.\n${story()}`);
+          if (after.answers.filter((status) => status.setupId === id && status.logDate === on).length > 1) {
+            throw new Error(`Two answers for one day.\n${story()}`);
+          }
+        }
+      }
+    }
+  }
+}
+
+it.each([
+  ['answering and editing', { moves: false, failures: false }],
+  ['answering and editing, with failing writes', { moves: false, failures: true }],
+  ['everything', { moves: true, failures: false }],
+  ['everything, with failing writes', { moves: true, failures: true }],
+])('%s: holds over generated sequences', async (_name, options) => {
+  for (let seed = 1; seed <= 1000; seed += 1) await play(seed, options);
+});

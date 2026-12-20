@@ -34,6 +34,7 @@ import {
   routineStateLabel,
   usePeptideContext,
   useResolvedSetup,
+  type SeenDay,
 } from '../../../../lib/peptides';
 import { palette, spacing, typography } from '../../../../theme/tokens';
 import { useTheme } from '../../../../theme/ThemeProvider';
@@ -80,6 +81,7 @@ export default function RoutineDetail() {
     today,
     routineStatuses,
     logsForSetup,
+    dayAsShown,
     markTaken,
     markSkipped,
     clearRoutineDay,
@@ -100,8 +102,9 @@ export default function RoutineDetail() {
   const { surfaces } = useTheme();
 
   /** The day being recorded, when the Taken sheet is open. */
-  const [taking, setTaking] = useState<LogDate | null>(null);
-  const [openDay, setOpenDay] = useState<StripDay | null>(null);
+  const [taking, setTaking] = useState<{ logDate: LogDate; seen: SeenDay } | null>(null);
+  /** Both sheets keep the day as it was when they opened, so they cannot replace anything recorded since. */
+  const [openDay, setOpenDay] = useState<(StripDay & { seen: SeenDay }) | null>(null);
   const [weekOffset, setWeekOffset] = useState(0);
   const weekDays = useMemo(() => weekOf(today, weekOffset), [today, weekOffset]);
 
@@ -249,7 +252,7 @@ export default function RoutineDetail() {
           mark={mark}
           amountLabel={amountLabel}
           takenAt={linked?.loggedAt}
-          onTaken={() => setTaking(today)}
+          onTaken={() => setTaking({ logDate: today, seen: dayAsShown(setup.id, today) })}
           onSkipped={async () => {
             if (!(await markSkipped(setup.id, today))) {
               vitaHaptic('warn');
@@ -310,7 +313,7 @@ export default function RoutineDetail() {
               days={strip}
               selected={openDay?.logDate}
               today={today}
-              onSelectDay={setOpenDay}
+              onSelectDay={(day) => setOpenDay({ ...day, seen: dayAsShown(setup.id, day.logDate) })}
             />
           </SwipeableWeek>
         </View>
@@ -396,18 +399,18 @@ export default function RoutineDetail() {
           logs={logs.filter((entry) => entry.logDate === openDay.logDate)}
           onClose={() => setOpenDay(null)}
           onTaken={() => {
-            const day = openDay.logDate;
+            const { logDate, seen } = openDay;
             setOpenDay(null);
-            setTaking(day);
+            setTaking({ logDate, seen });
           }}
           onSkipped={async () => {
-            const saved = await markSkipped(setup.id, openDay.logDate);
+            const saved = await markSkipped(setup.id, openDay.logDate, openDay.seen);
             setOpenDay(null);
             vitaHaptic(saved ? 'confirm' : 'warn');
             showToast({ message: saved ? 'Marked skipped' : why() });
           }}
           onClear={async () => {
-            const removed = await clearRoutineDay(setup.id, openDay.logDate);
+            const removed = await clearRoutineDay(setup.id, openDay.logDate, openDay.seen);
             setOpenDay(null);
             if (!removed) {
               showToast({ message: why() });
@@ -431,12 +434,12 @@ export default function RoutineDetail() {
           visible
           name={name}
           setup={setup}
-          logDate={taking}
-          isToday={taking === today}
+          logDate={taking.logDate}
+          isToday={taking.logDate === today}
           history={logs}
           onCancel={() => setTaking(null)}
           onConfirm={async (draft) => {
-            const entry = await markTaken(setup.id, draft);
+            const entry = await markTaken(setup.id, draft, taking.seen);
             // On failure the sheet stays open with what was typed.
             if (entry) setTaking(null);
             // Only on a write that landed.

@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import {
   Button,
@@ -47,6 +47,9 @@ export default function PeptideLogDetail() {
   const [saving, setSaving] = useState(false);
 
   const entry = findLog(entryId);
+  /** As it was when this screen opened it. The form holds those values, so a change is only safe on that version. */
+  const opened = useRef(entry);
+  if (opened.current?.id !== entryId) opened.current = entry;
 
   if (!entry) {
     return (
@@ -72,7 +75,7 @@ export default function PeptideLogDetail() {
   const save = async () => {
     if (!draft || saving) return;
     setSaving(true);
-    if (!(await updateLog(entry.id, draft))) {
+    if (!(await updateLog(entry.id, draft, opened.current))) {
       setSaving(false);
       showToast({ message: lastFailure() ?? "We couldn't save that." });
       return;
@@ -95,7 +98,7 @@ export default function PeptideLogDetail() {
         onPress: () => {
           void (async () => {
             const removed = entry;
-            if (!(await deleteLog(entry.id))) {
+            if (!(await deleteLog(entry.id, opened.current))) {
               showToast({ message: lastFailure() ?? "We couldn't delete that log." });
               return;
             }
