@@ -99,8 +99,13 @@ type UnfinishedDay = { kind: 'taking' | 'clearing' | 'restoring'; log: PeptideLo
 const unfinishedDays = new Map<string, Map<string, UnfinishedDay>>();
 /** Doses that may be on two days, with each copy as it was written. */
 const halfMoved = new Map<string, readonly PeptideLogEntry[]>();
-/** Where a dose was last moved to, so an old Undo cannot put a second copy on its first day. */
-const movedTo = new Map<string, LogDate>();
+/**
+ * Every day a move has tried to put a dose on, so an old Undo cannot add a
+ * second copy elsewhere. Noted before the move writes and never withdrawn: a
+ * move that reports failure may have worked. It only says where to look;
+ * storage says whether the dose is there.
+ */
+const triedDays = new Map<string, Set<LogDate>>();
 
 const dayOfRoutine = (setupId: string, day: LogDate) => `${setupId} ${day}`;
 /** Remembers a dose whose change has begun. */
@@ -245,7 +250,7 @@ export function createPeptideHistory(repository: PeptideRepository) {
   }
   /** An Undo may come after the dose was already put back, and then moved. */
   async function requireNotElsewhere(log: PeptideLogEntry) {
-    const days = new Set([...shownDays(log.id), movedTo.get(log.id) ?? log.logDate]);
+    const days = new Set([...shownDays(log.id), ...(triedDays.get(log.id) ?? [])]);
     days.delete(log.logDate);
     for (const day of days) {
       const stored = await logsOn(day).loadNow();
@@ -346,7 +351,10 @@ export function createPeptideHistory(repository: PeptideRepository) {
 
         // The new day first, so an interruption leaves it on both days rather than on neither.
         const before = logsOn(target).peek() ?? [];
-        if (leaving.length > 0) halfMoved.set(id, [...left, ...found, updated]);
+        if (leaving.length > 0) {
+          halfMoved.set(id, [...left, ...found, updated]);
+          triedDays.set(id, new Set([...(triedDays.get(id) ?? []), target]));
+        }
         await writeLogs(target, withLog(updated));
         for (const day of leaving) {
           try {
@@ -358,7 +366,6 @@ export function createPeptideHistory(repository: PeptideRepository) {
           }
         }
         halfMoved.delete(id);
-        if (leaving.length > 0) movedTo.set(id, target);
       }),
 
     /** Deletes the dose that was `seen`, and only if it is still what was seen. */

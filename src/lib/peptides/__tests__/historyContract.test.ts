@@ -6,7 +6,9 @@
  * After every action:
  *  1. whatever its screen was not showing, exactly as stored, is untouched;
  *  2. "Nothing was changed" is true;
- *  3. a routine's day never gains a second dose from answering it.
+ *  3. a routine's day never gains a second dose from answering it;
+ *  4. no dose gains a second copy, except from its own move when that move
+ *     says it did not finish.
  *
  * Seeds are fixed, so a failure names the sequence that caused it.
  */
@@ -18,7 +20,6 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { shiftLogDate, todayLogDate } from '../../daily';
 import { failureMessage } from '../../daily/safeList';
-import { sameRecord } from '../../daily/storage';
 import { asyncStoragePeptideRepository as repository } from '../data/asyncStorageRepository';
 import type { RoutineDayStatus } from '../model/routine';
 import { createPeptideSetup } from '../model/setups';
@@ -42,6 +43,15 @@ function randomFrom(seed: number) {
     return (((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296) * below | 0;
   };
 }
+
+/** Compared here by its own means, not with the code under test. */
+const sorted = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(sorted)
+    : value && typeof value === 'object'
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, inner]) => [key, sorted(inner)]))
+      : value;
+const textOf = (record: unknown) => JSON.stringify(sorted(record));
 
 async function onDisk(): Promise<Snapshot> {
   // In id order: putting a record back may move it within its list, which means nothing.
@@ -69,7 +79,10 @@ function breakWrites(from: number, to: number, lands: boolean) {
   return () => repairs.forEach((repair) => repair());
 }
 
-async function play(seed: number, options: { moves: boolean; failures: boolean }) {
+/** `only` draws from fewer actions, so that ones which matter together meet often. */
+type Options = { moves: boolean; failures: boolean; only?: readonly string[] };
+
+async function play(seed: number, options: Options) {
   // The mock remembers every call it was given.
   for (const method of ['getItem', 'setItem', 'removeItem', 'getAllKeys', 'clear'] as const) (AsyncStorage[method] as jest.Mock).mockClear();
   await AsyncStorage.clear();
@@ -127,12 +140,14 @@ async function play(seed: number, options: { moves: boolean; failures: boolean }
         actions.push(['undo delete', () => screen.restore(one)]);
       }
     }
-    const [name, act] = actions[pick(actions.length)];
+    const drawn = options.only && view.logs.length > 0 ? actions.filter(([name]) => options.only!.includes(name)) : actions;
+    const [name, act] = drawn[pick(drawn.length)];
     if (!act) continue;
 
     const before = await onDisk();
-    const first = 1 + pick(3);
-    const repair = options.failures && pick(3) === 0 ? breakWrites(first, first + pick(3), pick(3) === 0) : null;
+    // The focused mix fails as often as not, and mostly at the second of two writes.
+    const first = options.only ? 2 : 1 + pick(3);
+    const repair = options.failures && pick(options.only ? 2 : 3) === 0 ? breakWrites(first, first + pick(3), pick(2) === 0) : null;
     let refusal: string | null = null;
     try {
       await act();
@@ -147,11 +162,17 @@ async function play(seed: number, options: { moves: boolean; failures: boolean }
 
     if (refusal?.includes('Nothing was changed') && after.text !== before.text) throw new Error(`Said nothing changed.\n${story()}`);
 
-    const kept = (record: object, list: object[]) => list.some((other) => sameRecord(other, record));
+    const kept = (record: object, list: object[]) => list.some((other) => textOf(other) === textOf(record));
+    const copies = (id: string, { logs }: Snapshot) => logs.filter((log) => log.id === id).length;
+    const changing = shown && (name === 'move' || name === 'edit') ? shown.id : null;
     for (const log of before.logs) {
-      // Two copies of one dose are an unfinished move, which either screen may finish.
-      const halfMoved = before.logs.filter((other) => other.id === log.id).length > 1;
+      // Two copies are an unfinished move. Either screen may finish it, but nothing else may touch them.
+      const halfMoved = copies(log.id, before) > 1 && log.id === changing;
       if (!halfMoved && !kept(log, view.logs) && !kept(log, after.logs)) throw new Error(`Changed an unseen dose.\n${story()}`);
+    }
+    for (const { id } of after.logs) {
+      if (copies(id, after) < 2 || copies(id, after) <= copies(id, before)) continue;
+      if (!(id === changing && refusal && copies(id, after) === 2)) throw new Error(`Made a second copy.\n${story()}`);
     }
     for (const answer of before.answers) {
       if (!kept(answer, view.routineStatuses) && !kept(answer, after.answers)) throw new Error(`Changed an unseen answer.\n${story()}`);
@@ -175,6 +196,7 @@ it.each([
   ['answering and editing, with failing writes', { moves: false, failures: true }],
   ['everything', { moves: true, failures: false }],
   ['everything, with failing writes', { moves: true, failures: true }],
-])('%s: holds over generated sequences', async (_name, options) => {
+  ['deleting, undoing and moving, with failing writes', { moves: true, failures: true, only: ['move', 'delete', 'undo delete'] }],
+] as [string, Options][])('%s: holds over generated sequences', async (_name, options) => {
   for (let seed = 1; seed <= 1000; seed += 1) await play(seed, options);
 });

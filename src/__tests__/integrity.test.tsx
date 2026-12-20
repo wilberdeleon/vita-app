@@ -1319,6 +1319,55 @@ describe('a change based on something out of date', () => {
       expect(await everything()).toEqual(before);
     });
 
+    describe.each([
+      ['an out-of-date screen', true],
+      ['the screen that moved it', false],
+    ])('G1: an old Undo, from %s, after a move that worked but reported failure', (_who, fromStale) => {
+      it.each([
+        ['and was left at that', false],
+        ['and was tried again', true],
+      ])('%s, adds no second copy', async (_then, retried) => {
+        // Its own id each time: what VITA remembers of a dose outlives one test.
+        const id = `g1-${fromStale}-${retried}`;
+        await put(SETUPS, [setup, other]);
+        await put(logKey(TODAY), [bystander, administration(id)]);
+        await put(dayKey(TODAY), [bystanderAnswer]);
+        const { app: fresh } = await launch();
+        const payload = fresh().peptides.findLog(id)!;
+        await ok(() => fresh().peptides.deleteLog(id));
+        await ok(() => fresh().peptides.restoreLog(payload));
+        const { app: stale } = await launch();
+        const opened = fresh().peptides.findLog(id)!;
+
+        const repair = landThenReject('setItem', (key) => key === logKey(TODAY));
+        expect(await run(() => fresh().peptides.updateLog(id, dose(YESTERDAY), opened))).toBe(false);
+        expect(fresh().peptides.error).not.toContain('Nothing was changed');
+        repair();
+        if (retried) await ok(() => fresh().peptides.updateLog(id, dose(YESTERDAY), opened));
+
+        const moved = { ...administration(id, YESTERDAY), updatedAt: expect.any(String) };
+        expect(await stored(logKey(YESTERDAY))).toEqual([moved]);
+        const before = await everything();
+        const undoing = fromStale ? stale : fresh;
+        expect(await run(() => undoing().peptides.restoreLog(payload))).toBe(false);
+        expect(await everything()).toEqual(before);
+
+        await quit();
+        const { app } = await launch();
+        expect(app().peptides.logs.map((entry) => [entry.id, entry.logDate, entry.setupId])).toEqual([
+          ['bystander', TODAY, other.id],
+          [id, YESTERDAY, setup.id],
+        ]);
+        expect(await stored(logKey(TODAY))).toEqual([bystander]);
+        expect(await stored(logKey(YESTERDAY))).toEqual([moved]);
+        // Knowing where it went does not stop a real Undo once it is gone from there.
+        const there = app().peptides.findLog(id)!;
+        await ok(() => app().peptides.deleteLog(id));
+        await ok(() => app().peptides.restoreLog(there));
+        expect(await stored(logKey(YESTERDAY))).toEqual([moved]);
+      });
+    });
+
     it('neither copy of a half-moved dose is deleted by a screen that knows of only one', async () => {
       const { fresh, stale } = await twoScreens([administration('first')], []);
       const repairs = [
