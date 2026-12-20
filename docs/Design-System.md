@@ -45,7 +45,7 @@ Required for anything new:
 
 ## Known problems
 
-Seen on a simulator, 13 December 2026:
+Seen on a simulator on 13 December 2026, before simulators were retired. Not yet confirmed on an iPhone:
 
 - Home and Fuel show the same Water and Peptides cards, and Journey is missing from Home.
 - Large text: "My Journ…", "Food det…", "PROT…", and "Journey" split over two lines in the dock.

@@ -13,7 +13,7 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 - [ ] Delete everything; delete photos and Journeys, finished ones included
 - [ ] The placeholder name in `src/features/auth/AuthProvider.tsx`. Everyone is greeted as the founder
 - [ ] `ios.bundleIdentifier`, an EAS project and an owner. None is set
-- [ ] A signed production build. None has been made
+- [ ] A signed production build from EAS Build, checked on a real iPhone. None has been made
 - [ ] Camera text that covers progress photos; microphone permission off
 - [ ] The founder's email out of the app; a support address instead
 - [ ] The USDA key behind a proxy, or USDA removed
@@ -54,7 +54,7 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 
 ## Accounts and tools
 
-An Apple Developer membership, an Expo account, and a decision on who owns both. EAS profiles exist in `eas.json`; signing and store credentials do not.
+An Apple Developer membership, an Expo account, and a decision on who owns both. EAS profiles exist in `eas.json`; signing and store credentials do not. Builds and submission use EAS Build and EAS Submit, so a local Xcode is not assumed.
 
 ## Dependencies
 
@@ -65,6 +65,8 @@ Last checked 19 December 2026.
 - `@react-native/jest-preset` is 0.86.3; jest-expo asks for 0.88. Tests only. Update it with Expo, then see whether the workarounds in `jest/` can go.
 
 ## Every beta and release
+
+On a signed build, with test data. **Never on a phone that holds real records** until those have been exported and the export checked.
 
 - [ ] Tests and types
 - [ ] Update over the previous build, with data

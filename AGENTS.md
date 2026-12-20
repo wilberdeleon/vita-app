@@ -18,10 +18,34 @@ Read [Product](docs/Product.md), [Launch Roadmap](docs/Launch-Roadmap.md) and [A
 3. No new feature, dependency or rewrite without a 1.0 reason.
 4. Features never import each other. Shared code goes in `src/lib`, `src/components` or `src/theme`; routes in `src/app` stay thin.
 5. No dose recommendations, treatment advice or medical claims.
-6. Report only checks you ran. A simulator is not an iPhone, Expo Go is not a build, and founder approval is never assumed.
-7. Never test destructively on a founder's phone. There is no backup yet.
+6. Report only checks you ran. Expo Go is not a production build, and nothing has passed on an iPhone until a founder has done it and said so.
+7. A founder's iPhone holds real records and there is no backup. Never ask them to delete Expo Go, clear its data, reset VITA or test failures on it. Use invented data in automated tests.
 8. Branch from `release/vita-1.0`. Never force-push, rewrite history or commit to `main`.
 9. Update the one document a change affects. Do not add new ones.
+
+## How VITA is developed and tested
+
+Founder directive, 19 December 2026. It applies to every session until a founder changes it, and comes before any tool's own advice to use a simulator.
+
+**Expo Go on a founder's iPhone is the development environment and the standard for acceptance.** The tools are VS Code or Claude Code, Git and GitHub, Expo, Metro, Expo Go and the automated checks. Start the app with:
+
+```bash
+npx expo start -c
+```
+
+To check how something looks or behaves, give the founder short steps to follow in Expo Go and ask for a screenshot or recording if needed.
+
+**No Xcode and no iOS simulators, unless a founder explicitly approves an exception.** That means:
+
+- Do not install, open or ask for Xcode, its components or simulator runtimes, or change the computer's development setup.
+- Do not run `xcodebuild`, `xcrun simctl`, `npx expo run:ios`, `npx expo prebuild` or `npm run ios`, press `i` in Expo, or use a simulator tool. Do not run anything that could start an Xcode download.
+- Not having Xcode never blocks work.
+
+`expo start` and Expo Doctor check by themselves whether Xcode and the Simulator app are there. They only look, install nothing, and work without either, so both commands stay approved.
+
+**Keep VITA working in Expo Go.** Before adding a dependency, check that it works with the installed Expo SDK and inside Expo Go. If something necessary cannot, stop and explain: why, whether there is an alternative that can, whether 1.0 needs it, whether an EAS cloud development build would solve it, and what that would do to daily work. Moving away from Expo Go is a founder's decision.
+
+**Production builds are made in the cloud:** EAS Build, then TestFlight, a check of the signed build on a real iPhone, and EAS Submit. Do not assume any step needs Xcode; explain it and ask first.
 
 ## Before committing
 

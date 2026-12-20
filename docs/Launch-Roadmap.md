@@ -46,7 +46,7 @@ Done when a Journey can be started, recorded, compared, finished, revisited and 
 
 ## 5. Production hardening
 
-App identity and builds · permissions · Expo and dependency updates · food provider key, contact and credit · previews out of the release bundle · photo size, food cache, profiling · VoiceOver and small iPhones · privacy policy and support page.
+App identity and cloud builds with EAS · permissions · Expo and dependency updates · food provider key, contact and credit · previews out of the release bundle · photo size, food cache, profiling · VoiceOver and small iPhones · privacy policy and support page.
 
 Done when every "before release" item in the [Release Checklist](Release-Checklist.md) is closed.
 

@@ -15,10 +15,10 @@ Preparing version 1.0 on `release/vita-1.0`. VITA is an advanced prototype: it r
 ```bash
 npm install
 cp .env.example .env
-npx expo start
+npx expo start -c
 ```
 
-Scan the code with Expo Go on an iPhone, or press `i` for the simulator. Food search works without keys, with fewer results.
+Scan the code with Expo Go on an iPhone. That is how VITA is developed and tested; Xcode and simulators are not used ([why and how](AGENTS.md#how-vita-is-developed-and-tested)). Food search works without keys, with fewer results.
 
 ## Check it
 
