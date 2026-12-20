@@ -8,7 +8,7 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 
 **Confirmed**
 
-- [ ] Phase 1 storage safety accepted after Codex's second review
+- [ ] Phase 1 storage safety accepted after Codex's final verification
 - [ ] Export and restore
 - [ ] Delete everything; delete photos and Journeys, finished ones included
 - [ ] The placeholder name in `src/features/auth/AuthProvider.tsx`. Everyone is greeted as the founder
@@ -58,10 +58,10 @@ An Apple Developer membership, an Expo account, and a decision on who owns both.
 
 ## Dependencies
 
-Last checked 14 December 2026.
+Last checked 19 December 2026.
 
 - **Expo Doctor: 19 of 20.** 15 packages are behind what Expo now recommends for SDK 58 (`expo` 58.0.20 → 58.1.3). Update them together.
-- **`npm audit`: 35 advisories** (2 critical, 7 high, 26 moderate). The critical and high ones are in build and test tools (Expo CLI, Metro, Jest), not code that runs in the app; the moderate ones were not reviewed one by one. Never run `npm audit fix --force`.
+- **`npm audit`: 36 advisories** (2 critical, 7 high, 27 moderate). The critical and high ones are in build and test tools (Expo CLI, Metro, Jest), not code that runs in the app; the moderate ones were not reviewed one by one. Never run `npm audit fix --force`.
 - `@react-native/jest-preset` is 0.86.3; jest-expo asks for 0.88. Tests only. Update it with Expo, then see whether the workarounds in `jest/` can go.
 
 ## Every beta and release

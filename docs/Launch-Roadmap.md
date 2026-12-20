@@ -4,7 +4,7 @@ The only plan. It replaces the Sprint 0–9 roadmap. Each phase needs its own au
 
 | Phase | Outcome | Status |
 |---|---|---|
-| 1. Foundation reset | Records cannot be silently lost; one clean, recoverable baseline | Independent review found further ways to lose records. Corrected; awaiting Codex's second review and founder approval |
+| 1. Foundation reset | Records cannot be silently lost; one clean, recoverable baseline | Independent review found further ways to lose records. Corrected twice; awaiting Codex's final verification and founder approval |
 | 2. Data ownership | People can export, restore and delete everything | Not authorized |
 | 3. Product identity | One clear, finished-looking app | Not authorized |
 | 4. Signature experience | Journey delivers its payoff | Not authorized |

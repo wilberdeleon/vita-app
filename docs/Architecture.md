@@ -100,15 +100,19 @@ If the second step fails, the first is undone, and what the person is told depen
 |---|---|
 | Refused, or undone | Nothing was changed |
 | A save failed and storage could not confirm the result | VITA can't tell whether that was saved |
-| The undo failed too | Some of it may have been saved. Trying again finishes it, and does not record it twice |
+| The undo failed too | VITA couldn't finish this change. Some information may have been saved. Check your records before trying again |
 
-What was left half-done is remembered only until the app closes.
+**What survives a half-finished change is a record like any other.** If a dose is left on a day without its answer, only the same dose can be confirmed for that day, and it is used as it stands. A different dose, or *Skipped*, is refused until the person deletes the one that is there. Only a clear that had begun may go on to delete it, and only if it has not been edited since.
+
+This is remembered outside the providers, so mounting them again does not lose it, and it is checked against storage each time. It is lost when the app closes.
 
 ### Ownership
 
 - A weigh-in or photo that belongs to a Journey can be added, changed or deleted only while that Journey is stored, readable and active, and not dated before it began. The one exception is the first weigh-in, which `startJourney` writes before its Journey exists.
 - A finished Journey stays finished, and its extensions stay, whatever an out-of-date copy tries to save.
 - A routine's answer may remove an administration only if it is the same routine and the same day.
+- **Undo has no authority over what came later.** Repeating one changes nothing. If the day has been answered since, or a different record has the dose's id, it is refused.
+- A day shown as unknown is one that cannot be changed: the screens and the writes use the same rule. If damage does not say which routine it is about, that day is unknown for all of them.
 - A day has one answer. Confirming it twice records one dose; logging by hand always adds another.
 - **A dose that answers a planned day cannot change date.** Moving it would leave that day answered by a dose on another. Clear the day and log it on the right one.
 
@@ -118,7 +122,7 @@ For Phase 2:
 
 - **A damaged AsyncStorage index looks like a new install.** The library keeps all small values in one file and, if it cannot parse that file, starts an empty one. VITA cannot tell this from a first launch.
 - **Unreadable collections, goals and contested records stay locked** until recovery exists. Trying again helps only if the failure was temporary.
-- **If the app is closed between two writes**, nothing undoes the first. It can leave a weigh-in without a Journey, an administration without an answer, an administration on two days, or a photo file without a record. Nothing looks for these yet.
+- **If the app is closed between two writes**, nothing undoes the first. It can leave a weigh-in without a Journey, an administration without an answer, an administration on two days, or a photo file without a record. Nothing looks for these yet, and VITA no longer knows about them: a day like that reads as unanswered, so *Taken* would add a second dose.
 - Deleting an administration from its own screen leaves the day's *Taken* answer behind.
 - A genuine Journey started after the phone's clock was set back, by a version before this one, could be mistaken for an older unfinished one. It would be held, not lost.
 - While the app stays open past midnight, new food and water go to the new day, but the screen shows the old one until the app is reopened.

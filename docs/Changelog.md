@@ -16,8 +16,11 @@ What changed for the people using VITA, and what developers must know. Newest fi
 - Deleting one of two records with the same id could delete both, or bring the other back later. An old unfinished Journey could become active again after finishing a newer one.
 - A photo could be reported deleted while its image stayed on the phone.
 - Doses or answers that could not be read looked deleted or unanswered.
-- When a change failed halfway and could not be undone, VITA said nothing had changed. It now says what it knows, and trying again does not record it twice.
+- When a change failed halfway and could not be undone, VITA said nothing had changed. It now says what it knows.
 - A failed Undo said nothing.
+- After a routine's day failed to clear, recording Taken could change the dose that was still saved. Undo could replace a different dose that had the same id.
+- A day whose saved answers could not be read could still be answered.
+- If saving a Journey reported a failure but had worked, starting the next one deleted the first one's starting weigh-in.
 
 **Changed**
 
