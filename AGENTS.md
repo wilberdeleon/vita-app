@@ -41,7 +41,7 @@ To check how something looks or behaves, give the founder short steps to follow 
 - Do not run `xcodebuild`, `xcrun simctl`, `npx expo run:ios`, `npx expo prebuild` or `npm run ios`, press `i` in Expo, or use a simulator tool. Do not run anything that could start an Xcode download.
 - Not having Xcode never blocks work.
 
-`expo start` and Expo Doctor check by themselves whether Xcode and the Simulator app are there. They only look, install nothing, and work without either, so both commands stay approved.
+The approved commands check for Xcode by themselves: `expo start` and Expo Doctor ask for its version, and where Xcode is installed `expo start` also runs `simctl help`. VITA cannot turn this off, and neither needs Xcode. If either ever offers to install, update or set up Xcode, decline, stop and tell the founder.
 
 **Keep VITA working in Expo Go.** Before adding a dependency, check that it works with the installed Expo SDK and inside Expo Go. If something necessary cannot, stop and explain: why, whether there is an alternative that can, whether 1.0 needs it, whether an EAS cloud development build would solve it, and what that would do to daily work. Moving away from Expo Go is a founder's decision.
 
