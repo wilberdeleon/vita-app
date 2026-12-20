@@ -38,7 +38,7 @@ To check how something looks or behaves, give the founder short steps to follow 
 **No Xcode and no iOS simulators, unless a founder explicitly approves an exception.** That means:
 
 - Do not install, open or ask for Xcode, its components or simulator runtimes, or change the computer's development setup.
-- Do not run `xcodebuild`, `xcrun simctl`, `npx expo run:ios`, `npx expo prebuild` or `npm run ios`, press `i` in Expo, or use a simulator tool. Do not run anything that could start an Xcode download.
+- Do not run `xcodebuild`, `xcrun simctl`, `npx expo run:ios`, `npx expo prebuild` or `expo start --ios`, press `i` in Expo, or use a simulator tool. Do not run anything that could start an Xcode download.
 - Not having Xcode never blocks work.
 
 The approved commands check for Xcode by themselves: `expo start` and Expo Doctor ask for its version, and where Xcode is installed `expo start` also runs `simctl help`. VITA cannot turn this off, and neither needs Xcode. If either ever offers to install, update or set up Xcode, decline, stop and tell the founder.
