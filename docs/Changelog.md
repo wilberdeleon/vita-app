@@ -20,6 +20,7 @@ What changed for the people using VITA, and what developers must know. Newest fi
 - A failed Undo said nothing.
 - After a routine's day failed to clear, recording Taken could change the dose that was still saved. Undo could replace a different dose that had the same id.
 - A day whose saved answers could not be read could still be answered.
+- A screen left open on older information could clear, edit or delete a dose recorded or corrected since. It is now refused, and says the record has changed.
 - If saving a Journey reported a failure but had worked, starting the next one deleted the first one's starting weigh-in.
 
 **Changed**
