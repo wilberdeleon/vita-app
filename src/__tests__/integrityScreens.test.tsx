@@ -281,6 +281,29 @@ describe('peptide history that cannot be read', () => {
     }
   });
 
+  it('after a clear that stopped halfway, says so, and a different dose is refused inside the open sheet', async () => {
+    const original = entry('a');
+    await put(LOG, [original]);
+    await put(DAYS, [{ id: 's', setupId: setup.id, logDate: TODAY, state: 'taken', linkedLogId: 'a', createdAt: STAMP, updatedAt: STAMP }]);
+    mockParams = { id: setup.id };
+    const { tree } = await launch(<RoutineDetail />);
+    const repairs = [breakStorage('removeItem', (key) => key === LOG), breakStorage('setItem', (key) => key === DAYS)];
+    await press(tree, /^Change today's status/);
+    expect(words(tree)).toContain('Check your records before trying again.');
+    expect(words(tree)).not.toContain('Nothing was changed');
+    repairs.reverse().forEach((repair) => repair());
+
+    await press(tree, /^Mark .* as taken$/);
+    await type(tree, /^Amount/i, '3');
+    const [confirm] = tree.root.findAll((node) => node.props.label === 'Confirm Taken' && typeof node.props.onPress === 'function');
+    await act(async () => confirm.props.onPress());
+    await settle();
+    expect(words(tree)).toContain('A dose from an unfinished change is still saved on this day');
+    expect(field(tree, /^Amount/i).props.value).toBe('3');
+    expect(await stored(LOG)).toEqual([original]);
+    expect(await raw(DAYS)).toBeNull();
+  });
+
   it('explains why a planned dose’s date cannot change, and keeps what was typed', async () => {
     await put(LOG, [entry('a')]);
     await put(DAYS, [{ id: 's', setupId: setup.id, logDate: TODAY, state: 'taken', linkedLogId: 'a', createdAt: STAMP, updatedAt: STAMP }]);

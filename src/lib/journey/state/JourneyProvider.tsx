@@ -15,7 +15,8 @@
  * If even the removal fails, the person is told that some of it may have been
  * saved, and what is left is a weigh-in that names a Journey which does not
  * exist. A weigh-in is only ever shown *through* its Journey, so it is shown
- * nowhere, and starting again replaces it instead of adding a second. That is
+ * nowhere, and starting again replaces it instead of adding a second. Only a
+ * weigh-in whose Journey is confirmed not to exist is ever replaced. That is
  * remembered until the app closes; finding one after a restart is Phase 2.
  *
  * Nothing here is created for the user: no Journey on first run, and none
@@ -94,6 +95,13 @@ type Props = PropsWithChildren<{
   today?: () => LogDate;
 }>;
 
+/**
+ * First weigh-ins that may have been left without their Journey, and which
+ * Journey that was. Shared by the whole app, like the queue: the provider can
+ * be mounted again while one is still on disk.
+ */
+const stranded = new Map<string, string>();
+
 export function JourneyProvider({ children, repository = asyncStorageJourneyRepository, today = todayLogDate }: Props) {
   const weight = useWeight();
   const [status, setStatus] = useState<'loading' | 'ready'>('loading');
@@ -109,8 +117,6 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
 
   const failure = useRef<string | null>(null);
   const lastFailure = useCallback(() => failure.current, []);
-  /** First weigh-ins that may have been left without their Journey, to be replaced by the next start. */
-  const stranded = useRef(new Set<string>());
 
   const findStoredJourney = useCallback(
     async (id: string) => (await repository.getJourneys()).find((journey) => journey.id === id) ?? null,
@@ -195,8 +201,11 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
             newest < Date.parse(created.createdAt) ? created : { ...created, createdAt: new Date(newest + 1).toISOString() };
           const first = createWeightEntry({ weight: startingWeight, unit, loggedAt: now, journeyId: journey.id });
 
-          const replaces = new Set(stranded.current);
-          stranded.current.add(first.id);
+          // A Journey that seemed not to save may have been saved after all. Its weigh-in is then history.
+          const replaces = new Set(
+            [...stranded].filter(([, owner]) => !current.some((other) => other.id === owner)).map(([id]) => id),
+          );
+          stranded.set(first.id, journey.id);
           await putFirstEntry(first, replaces);
           try {
             await list.updateNow((stored) => addJourney(stored, journey));
@@ -206,7 +215,7 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
             if (!stored || stored.some((other) => other.id === journey.id)) throw error;
             await undoAndThrow(error, () => dropFirstEntry(first.id));
           }
-          stranded.current.clear();
+          stranded.clear();
           return journey;
         }),
       ),

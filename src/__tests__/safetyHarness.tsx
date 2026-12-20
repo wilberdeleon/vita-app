@@ -102,6 +102,19 @@ export function breakStorage(method: Method, matches: (key: string) => boolean, 
   return repair;
 }
 
+/** Makes matching writes land in storage and reject anyway, so nobody can be sure of them. */
+export function landThenReject(method: 'setItem' | 'removeItem', matches: (key: string) => boolean) {
+  const mock = AsyncStorage[method] as jest.Mock;
+  const working = mock.getMockImplementation()!;
+  mock.mockImplementation(async (key: string, ...rest: unknown[]) => {
+    await working(key, ...rest);
+    if (matches(key)) throw new Error('storage failed');
+  });
+  const repair = () => mock.mockImplementation(working);
+  repairs.push(repair);
+  return repair;
+}
+
 /** Holds the first matching operation until the returned function is called. */
 export function holdStorage(method: Method, matches: (key: string) => boolean) {
   const mock = AsyncStorage[method] as jest.Mock;

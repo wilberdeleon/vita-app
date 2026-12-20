@@ -20,6 +20,7 @@ import {
   breakStorage,
   copiedPhotos,
   holdStorage,
+  landThenReject,
   launch,
   photoFiles,
   put,
@@ -355,7 +356,7 @@ describe('when undoing a half-finished change fails too', () => {
     const repair = breakStorage('setItem', (key) => key === JOURNEYS || (key === WEIGHT && ++writes > 1));
     expect(await run(start)).toBeNull();
     expect(app().journeys.error).not.toContain(NOTHING);
-    expect(app().journeys.error).toMatch(/some of it/i);
+    expect(app().journeys.error).toMatch(/may have been saved/);
     expect(await stored(WEIGHT)).toHaveLength(2);
     repair();
     const journey = await run(start);
@@ -375,8 +376,9 @@ describe('when undoing a half-finished change fails too', () => {
     expect(await stored(logKey(TODAY))).toHaveLength(1);
     repairLog();
     repairAnswer();
-    expect(await run(() => app().peptides.markTaken(setup.id, { ...dose(), authoredAmount: 3 }))).not.toBeNull();
-    expect(await stored(logKey(TODAY))).toEqual([expect.objectContaining({ amount: expect.objectContaining({ authoredAmount: 3 }) })]);
+    const left = await stored(logKey(TODAY));
+    expect(await run(() => app().peptides.markTaken(setup.id, dose()))).not.toBeNull();
+    expect(await stored(logKey(TODAY))).toEqual(left);
     expect(await stored(dayKey(TODAY))).toHaveLength(1);
   });
 
@@ -800,5 +802,355 @@ describe('goals', () => {
     await settle();
     expect(JSON.parse((await raw(TARGETS))!)).toEqual({ calories: 2000 });
     expect(app().nutrition.targets).toEqual({ calories: 2000 });
+  });
+});
+
+/**
+ * The second independent review. A change stopped halfway and could not be
+ * undone; what the person does next must not rewrite, replace or repeat what
+ * survived — including after the providers have been mounted again.
+ */
+describe('after a change that stopped halfway', () => {
+  const doses = (day = TODAY) => stored(logKey(day));
+  const answers = (day = TODAY) => stored(dayKey(day));
+  const exact = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+  /** Breaks the second step and its undo, for one attempt. */
+  async function stopHalfway<T>(attempt: () => Promise<T>) {
+    const repairs = [
+      breakStorage('removeItem', (key) => key === logKey(TODAY)),
+      // The first write of the day's answers may go through; the next may not.
+      breakStorage('setItem', (key) => key === dayKey(TODAY)),
+    ];
+    const result = await run(attempt);
+    repairs.reverse().forEach((repair) => repair());
+    return result;
+  }
+
+  describe('clearing a day', () => {
+    const original = { ...administration('a'), notes: 'left side', later: { kept: true } };
+    async function failedClear() {
+      await put(SETUPS, [setup, other]);
+      await put(logKey(TODAY), [original]);
+      await put(dayKey(TODAY), [taken('a')]);
+      const opened = await launch();
+      expect(await stopHalfway(() => opened.app().peptides.clearRoutineDay(setup.id, TODAY))).toBeNull();
+      expect(await doses()).toEqual([original]);
+      expect(await raw(dayKey(TODAY))).toBeNull();
+      return opened.app;
+    }
+
+    it.each([
+      ['in the same app state', false],
+      ['after the providers are mounted again', true],
+    ])('a different dose never rewrites the one that survived, %s', async (_when, again) => {
+      let app = await failedClear();
+      if (again) {
+        await quit();
+        app = (await launch()).app;
+      }
+      expect(await run(() => app().peptides.markTaken(setup.id, { ...dose(), authoredAmount: 3 }))).toBeNull();
+      expect(app().peptides.error).toMatch(/unfinished change/);
+      expect(await run(() => app().peptides.markSkipped(setup.id, TODAY))).toBe(false);
+      expect(await doses()).toEqual([original]);
+      expect(await raw(dayKey(TODAY))).toBeNull();
+    });
+
+    it('the same dose is answered for without being touched or repeated', async () => {
+      const app = await failedClear();
+      expect(await run(() => app().peptides.markTaken(setup.id, { ...dose(), notes: 'left side' }))).not.toBeNull();
+      expect(await doses()).toEqual([original]);
+      expect(await answers()).toEqual([expect.objectContaining({ setupId: setup.id, state: 'taken', linkedLogId: 'a' })]);
+    });
+
+    it('a dose edited since is not deleted by finishing the clear, or rewritten by Taken', async () => {
+      const app = await failedClear();
+      expect(await run(() => app().peptides.updateLog('a', { ...dose(), authoredAmount: 7 }))).toBe(true);
+      const edited = await doses();
+      expect(await run(() => app().peptides.clearRoutineDay(setup.id, TODAY))).toBeNull();
+      expect(await run(() => app().peptides.markTaken(setup.id, dose()))).toBeNull();
+      expect(await doses()).toEqual(edited);
+    });
+
+    it('deleting the dose by hand settles it, and the day can be answered again', async () => {
+      const app = await failedClear();
+      expect(await run(() => app().peptides.deleteLog('a'))).toBe(true);
+      expect(await run(() => app().peptides.markTaken(setup.id, { ...dose(), authoredAmount: 3 }))).not.toBeNull();
+      const [only, ...rest] = await doses();
+      expect(rest).toEqual([]);
+      expect(only.id).not.toBe('a');
+      expect(await answers()).toEqual([expect.objectContaining({ linkedLogId: only.id })]);
+    });
+
+    it('other routines and doses logged by hand carry on as usual', async () => {
+      const app = await failedClear();
+      expect(await run(() => app().peptides.markTaken(other.id, dose()))).not.toBeNull();
+      expect(await run(() => app().peptides.addLog(setup.id, { ...dose(), authoredAmount: 5 }))).not.toBeNull();
+      expect(await doses()).toHaveLength(3);
+      expect(await doses()).toContainEqual(original);
+    });
+
+    it('is remembered when the answer’s own removal could not be confirmed', async () => {
+      await put(SETUPS, [setup]);
+      await put(logKey(TODAY), [original]);
+      await put(dayKey(TODAY), [taken('a')]);
+      const { app } = await launch();
+      const repair = landThenReject('removeItem', (key) => key === dayKey(TODAY));
+      expect(await run(() => app().peptides.clearRoutineDay(setup.id, TODAY))).toBeNull();
+      expect(app().peptides.error).not.toContain('Nothing was changed');
+      repair();
+      expect(await run(() => app().peptides.markTaken(setup.id, { ...dose(), authoredAmount: 3 }))).toBeNull();
+      expect(await doses()).toEqual([original]);
+    });
+  });
+
+  describe('recording Taken', () => {
+    async function failedTaken() {
+      await put(SETUPS, [setup]);
+      const opened = await launch();
+      expect(await stopHalfway(() => opened.app().peptides.markTaken(setup.id, dose()))).toBeNull();
+      const left = await doses();
+      expect(left).toHaveLength(1);
+      expect(await raw(dayKey(TODAY))).toBeNull();
+      return { app: opened.app, left };
+    }
+
+    it('the same request after the providers are mounted again records one dose and one answer', async () => {
+      const { left } = await failedTaken();
+      await quit();
+      const { app } = await launch();
+      expect((await run(() => app().peptides.markTaken(setup.id, dose())))?.id).toBe(left[0].id);
+      expect(await doses()).toEqual(left);
+      expect(await answers()).toEqual([expect.objectContaining({ setupId: setup.id, state: 'taken', linkedLogId: left[0].id })]);
+    });
+
+    it('a second copy of the app does not repeat it either', async () => {
+      const { left } = await failedTaken();
+      const second = await launch();
+      expect(await run(() => second.app().peptides.markTaken(setup.id, dose()))).not.toBeNull();
+      expect(await doses()).toEqual(left);
+      expect(await answers()).toHaveLength(1);
+    });
+
+    it('a different dose, or Skipped, leaves what was saved alone', async () => {
+      const { app, left } = await failedTaken();
+      expect(await run(() => app().peptides.markTaken(setup.id, { ...dose(), authoredAmount: 3 }))).toBeNull();
+      expect(await run(() => app().peptides.markSkipped(setup.id, TODAY))).toBe(false);
+      expect(await doses()).toEqual(left);
+      expect(await raw(dayKey(TODAY))).toBeNull();
+    });
+  });
+
+  describe('moving a dose', () => {
+    it('can be finished after the providers are mounted again, leaving one', async () => {
+      await put(SETUPS, [setup]);
+      await put(logKey(TODAY), [administration('a')]);
+      const first = await launch();
+      const repair = breakStorage('removeItem', () => true);
+      expect(await run(() => first.app().peptides.updateLog('a', dose(YESTERDAY)))).toBe(false);
+      repair();
+      await quit();
+      const { app } = await launch();
+      expect(await run(() => app().peptides.updateLog('a', dose(YESTERDAY)))).toBe(true);
+      expect(await raw(logKey(TODAY))).toBeNull();
+      expect(await ids(logKey(YESTERDAY))).toEqual(['a']);
+    });
+
+    it.each([
+      ['another routine’s dose', administration('a', YESTERDAY, other.id, 9)],
+      ['a version it did not write', administration('a', YESTERDAY, setup.id, 9)],
+    ])('does not treat %s with the same id as its own second copy', async (_what, stranger) => {
+      await put(SETUPS, [setup, other]);
+      await put(logKey(TODAY), [administration('a')]);
+      const first = await launch();
+      const repair = breakStorage('removeItem', () => true);
+      await run(() => first.app().peptides.updateLog('a', dose(YESTERDAY)));
+      repair();
+      await put(logKey(YESTERDAY), [stranger]);
+      expect(await run(() => first.app().peptides.updateLog('a', dose(YESTERDAY)))).toBe(false);
+      expect(await doses(YESTERDAY)).toEqual([stranger]);
+      expect(await ids(logKey(TODAY))).toEqual(['a']);
+    });
+  });
+
+  describe('Undo', () => {
+    async function cleared() {
+      await put(SETUPS, [setup, other]);
+      await put(logKey(TODAY), [administration('a')]);
+      await put(dayKey(TODAY), [taken('a')]);
+      const { app } = await launch();
+      return { app, undo: (await run(() => app().peptides.clearRoutineDay(setup.id, TODAY)))! };
+    }
+
+    it.each([
+      ['another routine’s dose', administration('a', TODAY, other.id, 9)],
+      ['a different dose of this routine', administration('a', TODAY, setup.id, 9)],
+    ])('never replaces %s that has the same id', async (_what, occupant) => {
+      const { app, undo } = await cleared();
+      await put(logKey(TODAY), [occupant]);
+      expect(await run(() => app().peptides.restoreRoutineDay(undo.status, undo.log))).toBe(false);
+      expect(app().peptides.error).toContain('Nothing was changed');
+      expect(await doses()).toEqual([occupant]);
+      expect(await raw(dayKey(TODAY))).toBeNull();
+    });
+
+    it('twice is the same as once, and leaves later additions alone', async () => {
+      const { app, undo } = await cleared();
+      const restore = () => app().peptides.restoreRoutineDay(undo.status, undo.log);
+      expect(await run(restore)).toBe(true);
+      expect(await run(() => app().peptides.addLog(setup.id, dose()))).not.toBeNull();
+      const before = [await raw(logKey(TODAY)), await raw(dayKey(TODAY))];
+      expect(await run(restore)).toBe(true);
+      expect([await raw(logKey(TODAY)), await raw(dayKey(TODAY))]).toEqual(before);
+      expect(await answers()).toEqual([exact(undo.status)]);
+    });
+
+    it('finishes when the dose is already back but its answer is not', async () => {
+      const { app, undo } = await cleared();
+      await put(logKey(TODAY), [undo.log]);
+      expect(await run(() => app().peptides.restoreRoutineDay(undo.status, undo.log))).toBe(true);
+      expect(await doses()).toEqual([exact(undo.log)]);
+      expect(await answers()).toEqual([exact(undo.status)]);
+    });
+
+    it('does not claim success when only the answer is back', async () => {
+      const { app, undo } = await cleared();
+      await put(dayKey(TODAY), [undo.status]);
+      expect(await run(() => app().peptides.restoreRoutineDay(undo.status, undo.log))).toBe(true);
+      expect(await doses()).toEqual([exact(undo.log)]);
+    });
+  });
+
+  it.each(['edit', 'delete'])('a stale screen cannot %s a stranger that took the id', async (action) => {
+    await put(SETUPS, [setup, other]);
+    await put(logKey(TODAY), [administration('a')]);
+    const { app } = await launch();
+    const stranger = administration('a', TODAY, other.id, 9);
+    await put(logKey(TODAY), [stranger]);
+    const changed = () => (action === 'edit' ? app().peptides.updateLog('a', dose()) : app().peptides.deleteLog('a'));
+    expect(await run(changed)).toBe(false);
+    expect(await doses()).toEqual([stranger]);
+  });
+
+  describe('a day whose answers are entirely unknown', () => {
+    const nobodys = { id: 'x', state: 'partly' };
+
+    it('accepts no Taken, Skipped, Clear or Undo, for any routine', async () => {
+      await put(SETUPS, [setup, other]);
+      await put(logKey(TODAY), [administration('a')]);
+      await put(dayKey(TODAY), [taken('a'), nobodys]);
+      const before = [await raw(logKey(TODAY)), await raw(dayKey(TODAY))];
+      const { app } = await launch();
+      for (const { id } of [setup, other]) {
+        expect(app().peptides.isAnswerUnknown(id, TODAY)).toBe(true);
+        expect(await run(() => app().peptides.markTaken(id, dose()))).toBeNull();
+        expect(await run(() => app().peptides.markSkipped(id, TODAY))).toBe(false);
+        expect(await run(() => app().peptides.clearRoutineDay(id, TODAY))).toBeNull();
+      }
+      const status = { ...taken('b', TODAY, other.id) } as never;
+      expect(await run(() => app().peptides.restoreRoutineDay(status, administration('b', TODAY, other.id) as never))).toBe(false);
+      expect([await raw(logKey(TODAY)), await raw(dayKey(TODAY))]).toEqual(before);
+    });
+
+    it('does not let a dose leave it, since the answer may name that dose', async () => {
+      await put(SETUPS, [setup]);
+      await put(logKey(TODAY), [administration('a')]);
+      await put(dayKey(TODAY), [nobodys]);
+      const { app } = await launch();
+      expect(await run(() => app().peptides.updateLog('a', dose(YESTERDAY)))).toBe(false);
+      expect(await ids(logKey(TODAY))).toEqual(['a']);
+    });
+
+    it('leaves other days, and routines the damage is not about, usable', async () => {
+      await put(SETUPS, [setup, other]);
+      await put(dayKey(TODAY), [nobodys]);
+      await put(dayKey(YESTERDAY), [{ id: 'y', setupId: other.id, state: 'partly' }]);
+      const { app } = await launch();
+      expect(await run(() => app().peptides.markTaken(setup.id, dose(YESTERDAY)))).not.toBeNull();
+      expect(await run(() => app().peptides.markTaken(other.id, dose(YESTERDAY)))).toBeNull();
+      expect(await run(() => app().peptides.markSkipped(other.id, BEFORE))).toBe(true);
+      expect(await doses(YESTERDAY)).toHaveLength(1);
+    });
+  });
+
+  describe('starting a Journey', () => {
+    const start = (app: App, startingWeight = 180) =>
+      app.journeys.startJourney({ name: 'New', plannedEndDate: shiftLogDate(TODAY, 30), startingWeight, unit: 'lb' });
+
+    it.each([180, 175])('leaves one starting weigh-in when tried again at %s lb after the providers are mounted again', async (weight) => {
+      const legacy = weighIn();
+      await put(WEIGHT, [legacy]);
+      const first = await launch();
+      let writes = 0;
+      const repair = breakStorage('setItem', (key) => key === JOURNEYS || (key === WEIGHT && ++writes > 1));
+      expect(await run(() => start(first.app()))).toBeNull();
+      expect(await stored(WEIGHT)).toHaveLength(2);
+      repair();
+      await quit();
+
+      const { app } = await launch();
+      const journey = (await run(() => start(app(), weight)))!;
+      const weights = (await stored(WEIGHT)) as { id: string; journeyId?: string }[];
+      expect(weights).toHaveLength(2);
+      expect(weights).toContainEqual(legacy);
+      expect(weights.filter((entry) => entry.journeyId).map((entry) => entry.journeyId)).toEqual([journey.id]);
+      expect(await ids(JOURNEYS)).toEqual([journey.id]);
+    });
+
+    it('never takes the starting weigh-in of a Journey that was saved after all', async () => {
+      const { app } = await launch();
+      const repair = landThenReject('setItem', (key) => key === JOURNEYS);
+      expect(await run(() => start(app()))).toBeNull();
+      repair();
+      const saved = app().journeys.active!;
+      const [first] = await stored(WEIGHT);
+      expect(await run(() => app().journeys.finishJourney(saved.id))).toBe(true);
+      expect(await run(() => start(app(), 170))).not.toBeNull();
+      expect(await stored(WEIGHT)).toContainEqual(first);
+      expect(await stored(WEIGHT)).toHaveLength(2);
+    });
+  });
+
+  it('a photo copy that could not be deleted is still cleared after the providers are mounted again', async () => {
+    await put(JOURNEYS, [active]);
+    await put(PHOTOS, [photo('a')]);
+    copiedPhotos.add('j1/a.jpg');
+    const first = await launch();
+    const repair = breakStorage('setItem', (key) => key === PHOTOS);
+    photoFiles.removalFails = true;
+    expect(
+      await run(() => first.app().photos.addPhoto({ journeyId: 'j1', sourceUri: 'file:///p.jpg', takenAt: new Date(STAMP) })),
+    ).toBeNull();
+    expect(copiedPhotos.size).toBe(2);
+    repair();
+    photoFiles.removalFails = false;
+    await quit();
+    await launch();
+    expect([...copiedPhotos]).toEqual(['j1/a.jpg']);
+    expect(await stored(PHOTOS)).toEqual([photo('a')]);
+  });
+
+  it('a custom peptide whose routine failed is reused after the providers are mounted again', async () => {
+    const attempt = async (app: App) => {
+      const definition = await app.peptides.createCustomDefinition('Blend two');
+      return definition ? app.peptides.addToRoutine(definition.id) : null;
+    };
+    const first = await launch();
+    const repair = breakStorage('setItem', (key) => key === SETUPS);
+    expect(await run(() => attempt(first.app()))).toBeNull();
+    repair();
+    await quit();
+    const { app } = await launch();
+    const routine = await run(() => attempt(app()));
+    expect(await ids(DEFINITIONS)).toEqual([routine!.definitionId]);
+  });
+
+  it('never promises that trying again will work', async () => {
+    await put(SETUPS, [setup]);
+    const { app } = await launch();
+    await stopHalfway(() => app().peptides.markTaken(setup.id, dose()));
+    expect(app().peptides.error).toBe(
+      "VITA couldn't finish this change. Some information may have been saved. Check your records before trying again.",
+    );
   });
 });

@@ -231,6 +231,13 @@ type Props = PropsWithChildren<{
   repository?: PeptideRepository;
 }>;
 
+/**
+ * A custom peptide that was saved but whose routine was not. Creating one and
+ * adding it are two saves, so a retry after the second fails reuses the first.
+ * Shared by the whole app, so mounting the provider again does not forget it.
+ */
+let unplaced: PeptideDefinition | null = null;
+
 export function PeptideProvider({ children, repository = asyncStoragePeptideRepository }: Props) {
   const [state, dispatch] = useReducer(reducer, {
     status: 'loading',
@@ -348,16 +355,8 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
     [lists],
   );
 
-  /**
-   * A definition saved here whose routine has not been. Creating one and adding
-   * it are two saves, so a retry after the second fails reuses the first.
-   */
-  const unplaced = useRef<PeptideDefinition | null>(null);
-
   const createCustomDefinition = useCallback(
     async (name: string, category?: string) => {
-      const left = unplaced.current;
-      if (left && left.name === name.trim() && left.category === (category?.trim() || undefined)) return left;
       const definition: PeptideDefinition = {
         id: newId('custom'),
         name: name.trim(),
@@ -366,10 +365,16 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
         ...(category?.trim() ? { category: category.trim() } : {}),
       };
       try {
-        const next = await lists.definitions.update((current) => [...current, definition]);
-        dispatch({ type: 'setCustomDefinitions', customDefinitions: next ?? [] });
-        unplaced.current = definition;
-        return definition;
+        let saved = definition;
+        await lists.definitions.update((current) => {
+          const left = current.find((other) => other.id === unplaced?.id);
+          if (left?.name !== definition.name || left.category !== definition.category) return [...current, definition];
+          saved = left;
+          return null;
+        });
+        dispatch({ type: 'setCustomDefinitions', customDefinitions: lists.definitions.peek() ?? [] });
+        unplaced = saved;
+        return saved;
       } catch (error) {
         fail(error, "We couldn't save that peptide.");
         return null;
@@ -473,7 +478,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
         return null;
       });
       if (!added && routine === shell) return null;
-      if (unplaced.current?.id === definitionId) unplaced.current = null;
+      if (unplaced?.id === definitionId) unplaced = null;
       return routine;
     },
     [changeSetups],

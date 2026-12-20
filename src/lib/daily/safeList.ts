@@ -41,7 +41,7 @@ export class RefusedError extends Error {}
 /** Two records had to change together; one did, and it could not be changed back. */
 export class UnfinishedError extends Error {
   constructor() {
-    super("VITA couldn't finish that, and some of it may have been saved. Trying again will finish it.");
+    super("VITA couldn't finish this change. Some information may have been saved. Check your records before trying again.");
   }
 }
 

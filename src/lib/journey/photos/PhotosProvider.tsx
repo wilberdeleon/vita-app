@@ -90,6 +90,18 @@ function stillThere(photos: readonly ProgressPhoto[], id: string): ProgressPhoto
   return photo;
 }
 
+/**
+ * Owned copies whose photo was never saved and that could not be deleted yet,
+ * by the place they are in. Shared by the whole app, so mounting the provider
+ * again does not forget a private image.
+ */
+const leftoverFiles = new WeakMap<PhotoFileStore, Set<string>>();
+function leftoversIn(files: PhotoFileStore): Set<string> {
+  const known = leftoverFiles.get(files) ?? new Set<string>();
+  leftoverFiles.set(files, known);
+  return known;
+}
+
 export function PhotosProvider({ children, repository = asyncStoragePhotoRepository, files = documentPhotoFileStore }: Props) {
   const { findStoredJourney } = useJourneys();
   const [status, setStatus] = useState<'loading' | 'ready'>('loading');
@@ -101,8 +113,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
   const mounted = useRef(true);
   const failure = useRef<string | null>(null);
   const lastFailure = useCallback(() => failure.current, []);
-  /** Owned copies whose photo was never saved and that could not be deleted yet. */
-  const leftovers = useRef(new Set<string>());
+  const leftovers = leftoversIn(files);
 
   const show = useCallback(() => {
     const known = list.peek();
@@ -113,15 +124,15 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
   }, [list]);
 
   const clearLeftovers = useCallback(async () => {
-    for (const file of leftovers.current) {
+    for (const file of leftovers) {
       try {
         await files.remove(file);
-        leftovers.current.delete(file);
+        leftovers.delete(file);
       } catch {
         // Still there; the next change or load tries again.
       }
     }
-  }, [files]);
+  }, [files, leftovers]);
 
   const reload = useCallback(async () => {
     setStatus('loading');
@@ -202,13 +213,13 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
           await files.remove(photo.file);
           explain("We couldn't save that photo. Nothing was saved.");
         } catch {
-          leftovers.current.add(photo.file);
-          explain("We couldn't save that photo, and a copy of it is still inside VITA. VITA will try again to delete the copy.");
+          leftovers.add(photo.file);
+          explain("We couldn't save that photo, and a copy of it is still inside VITA. VITA will keep trying to delete the copy while it is open.");
         }
         return null;
       }
     },
-    [files, list, commit, activeJourney, explain],
+    [files, leftovers, list, commit, activeJourney, explain],
   );
 
   const updateTakenAt = useCallback(
@@ -254,7 +265,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
       } catch (error) {
         explain(
           imageGone
-            ? "The image was deleted, but its place in this Journey couldn't be cleared. Delete it again to finish."
+            ? "The image was deleted, but its place in this Journey couldn't be cleared. You can try deleting it again."
             : failureMessage(error, "The photo couldn't be deleted. It is still in VITA; nothing was removed."),
         );
         return false;

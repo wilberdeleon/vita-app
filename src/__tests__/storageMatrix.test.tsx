@@ -75,6 +75,8 @@ type Collection = {
   shown: (app: App) => number;
   loadFailed: (app: App) => boolean;
   reload: (app: App) => Promise<void>;
+  /** A record VITA cannot use that is about something else. Defaults to one it knows nothing about. */
+  unusable?: object;
 };
 
 const COLLECTIONS: Record<string, Collection> = {
@@ -155,6 +157,8 @@ const COLLECTIONS: Record<string, Collection> = {
   'routine days': {
     key: `vita:v1:peptides:routine:log:${TODAY}`,
     existing: () => [status('a'), status('b')],
+    // Were it not known to be another routine's, the whole day would be unknown and take no answers.
+    unusable: { id: 'from-elsewhere', setupId: 'other-c', state: 'partly' },
     alongside: { [SETUPS]: [setup] },
     add: (app) => app.peptides.markSkipped(setup.id, TODAY),
     shown: (app) => app.peptides.routineStatuses.length,
@@ -183,6 +187,7 @@ async function run<T>(task: () => Promise<T>): Promise<T> {
 
 describe.each(Object.entries(COLLECTIONS))('%s', (_name, collection) => {
   const { key, existing, alongside = {}, add, shown, loadFailed, reload } = collection;
+  const { unusable = { id: 'from-elsewhere', note: 'not a shape VITA knows' } } = collection;
   const only = (candidate: string) => candidate === key;
   const seed = async (value: unknown) => {
     for (const [other, records] of Object.entries(alongside)) await put(other, records);
@@ -250,7 +255,6 @@ describe.each(Object.entries(COLLECTIONS))('%s', (_name, collection) => {
   });
 
   it('keeps a record it cannot use when the others change', async () => {
-    const unusable = { id: 'from-elsewhere', note: 'not a shape VITA knows' };
     await seed([...existing(), unusable]);
     const { app } = await launch();
     expect(shown(app())).toBe(2);

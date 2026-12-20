@@ -93,6 +93,15 @@ type Stored<T> = { id: unknown; raw: unknown; record: T };
 type OpenedList<T> = { usable: Stored<T>[]; held: unknown[]; heldIds: Set<unknown> };
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+/** Whether two records say the same thing, whatever order their fields are in. An absent field and an `undefined` one are alike. */
+export function sameRecord(a: unknown, b: unknown): boolean {
+  if (isRecord(a) && isRecord(b)) {
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((field) => sameRecord(a[field], b[field]));
+  }
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, index) => sameRecord(item, b[index]));
+  return a === b;
+}
+
 const idIn = (value: unknown, field: string) => (isRecord(value) ? value[field] : undefined);
 
 function sortStored<T>(stored: readonly unknown[], rules: RecordRules<T>): OpenedList<T> {
