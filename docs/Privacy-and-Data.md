@@ -27,7 +27,9 @@ As with any request, these services see the phone's network address. Nothing els
 
 **A backup is only as safe as where it is kept.** Settings › Backup & Restore makes one file with every record and progress photo. It is **not encrypted**: anyone with it can read it, and VITA says so before making it. VITA sends it nowhere itself; the person chooses where, through the share sheet, and VITA then deletes its own copy. Without a backup, deleting the app deletes everything.
 
-**During a restore**, VITA briefly keeps the records being replaced in a journal file and the replaced photos in a folder of its own, and deletes both once the restore is verified. If the app closes first, they are used to put everything back at the next launch.
+**Backup checksums are not a signature.** They show a file was not damaged. Anyone with the file can read it, and can change it and its checksums together.
+
+**During a restore**, VITA briefly keeps the records being replaced in a journal file and the replaced photos in a folder of that restore's own, and deletes both once the restore is verified and marked final. If the app closes first, they are used to put everything back at the next launch. If they can be neither used nor deleted, VITA shows a recovery screen and records nothing until it is settled. A backup that fails while being written is deleted, and any backup VITA still holds is deleted at the next launch.
 
 **A new phone loses almost everything.** AsyncStorage keeps itself out of iOS backups by default, and VITA has not changed that. Photo files are in a folder that is normally backed up. After a restore, expect photo files with no record of them, and no weight, food, water, peptide or Journey history. This comes from reading the library's source and has not been tested on a device.
 
