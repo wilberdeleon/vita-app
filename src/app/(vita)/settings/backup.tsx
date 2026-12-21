@@ -2,8 +2,9 @@ import Constants from 'expo-constants';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, Screen, ScreenHeader, SectionHeader } from '../../../components/ui';
-import { formatLogDateWithYear, toLogDate } from '../../../lib/daily';
+import { RefusedError, formatLogDateWithYear, toLogDate } from '../../../lib/daily';
 import {
+  BackupNotMadeError,
   InvalidBackupError,
   checkBackup,
   createBackup,
@@ -94,7 +95,7 @@ export default function BackupAndRestore() {
     return () => {
       const left = pending.current;
       if (left) {
-        void discardCheckedBackup(files);
+        void discardCheckedBackup(files, left.backup).catch(() => undefined);
         void discardPickedBackup(left.uri);
       }
     };
@@ -110,8 +111,14 @@ export default function BackupAndRestore() {
       setBusy(null);
       await shareBackup(made.uri);
       setMessage(`${made.name} was created. VITA can’t see where you saved it, so check that it is there.`);
-    } catch {
-      setMessage(uri ? "The backup was created, but couldn't be shared. Try again." : "VITA couldn't create a backup. Nothing was changed.");
+    } catch (error) {
+      setMessage(
+        uri
+          ? "The backup was created, but couldn't be shared. Try again."
+          : error instanceof BackupNotMadeError || error instanceof RefusedError
+            ? error.message
+            : "VITA couldn't create a backup. Nothing was changed.",
+      );
     } finally {
       setBusy(null);
       // The file holds health records: once handed over, VITA's own copy goes.
@@ -153,7 +160,7 @@ export default function BackupAndRestore() {
 
   const cancel = () => {
     if (!checked) return;
-    void discardCheckedBackup(files);
+    void discardCheckedBackup(files, checked.backup).catch(() => undefined);
     void discardPickedBackup(checked.uri);
     setChecked(null);
   };
@@ -161,8 +168,16 @@ export default function BackupAndRestore() {
   const restore = async () => {
     if (!checked) return;
     setBusy('restoring');
-    const outcome = await restoreBackup(files, checked.backup).catch(() => 'unknown' as const);
+    let outcome: Awaited<ReturnType<typeof restoreBackup>> | 'refused';
+    try {
+      outcome = await restoreBackup(files, checked.backup);
+    } catch (error) {
+      // Refused before it began: nothing was changed.
+      setMessage(error instanceof RefusedError ? error.message : "The backup couldn't be restored. Nothing was changed.");
+      outcome = 'refused';
+    }
     void discardPickedBackup(checked.uri);
+    if (outcome !== 'unresolved') void discardCheckedBackup(files, checked.backup).catch(() => undefined);
     setChecked(null);
     setBusy(null);
     if (outcome === 'restored') {
@@ -171,11 +186,8 @@ export default function BackupAndRestore() {
       ]);
       return;
     }
-    setMessage(
-      outcome === 'unchanged'
-        ? "The backup couldn't be restored, so your records were put back exactly as they were."
-        : "VITA couldn't finish restoring, or put your records back. It will try again the next time it opens. Please don't delete VITA in the meantime.",
-    );
+    // Unresolved: the app has already switched to the recovery screen.
+    if (outcome === 'unchanged') setMessage("The backup couldn't be restored. Your records and photos are exactly as they were.");
     refresh();
   };
 

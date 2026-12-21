@@ -4,7 +4,8 @@ import { Alert } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { ToastProvider } from '../components/ui';
 import { AuthProvider } from '../features/auth/AuthProvider';
-import { deviceBackupFiles, recoverInterruptedRestore, useDataGeneration } from '../lib/backup';
+import { RestoreRecovery } from '../features/settings/RestoreRecovery';
+import { deviceBackupFiles, recoverInterruptedRestore, useDataGeneration, useRestoreUnresolved } from '../lib/backup';
 import { JourneyProvider, PhotosProvider, WeightProvider } from '../lib/journey';
 import { NutritionProvider } from '../lib/nutrition';
 import { PeptideProvider } from '../lib/peptides';
@@ -42,16 +43,12 @@ function useInterruptedRestore(): boolean {
   const [settled, setSettled] = useState(false);
   useEffect(() => {
     void recoverInterruptedRestore(deviceBackupFiles)
-      .catch(() => 'unknown' as const)
+      // Not knowing is treated as unresolved; recovery marks it so.
+      .catch(() => 'unresolved' as const)
       .then((outcome) => {
         setSettled(true);
         if (outcome === 'unchanged') {
           Alert.alert('A restore did not finish', 'Your records have been put back as they were before it started.');
-        } else if (outcome === 'unknown') {
-          Alert.alert(
-            "A restore couldn't be finished or undone",
-            "VITA will try again the next time it opens. Please don't delete VITA in the meantime.",
-          );
         }
       });
   }, []);
@@ -61,7 +58,17 @@ function useInterruptedRestore(): boolean {
 export default function RootLayout() {
   // After a restore every provider mounts again, so nothing shows the old records.
   const generation = useDataGeneration();
+  const unresolved = useRestoreUnresolved();
   if (!useInterruptedRestore()) return null;
+  // A restore's journal can still replace the records: nothing that writes them is mounted.
+  if (unresolved) {
+    return (
+      <ThemeProvider key={generation}>
+        <StatusBar style="auto" />
+        <RestoreRecovery />
+      </ThemeProvider>
+    );
+  }
   return (
     <ThemeProvider key={generation}>
       <NutritionProvider>

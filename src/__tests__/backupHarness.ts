@@ -2,22 +2,30 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256, type BackupFiles, type PhotoFolder } from '../lib/backup';
+import { setRestoreUnresolved } from '../lib/daily/writeGate';
+
+type Operation = keyof BackupFiles | 'append';
 
 export type MemoryFiles = BackupFiles & {
   folders: Map<PhotoFolder, Map<string, string>>;
   backups: Map<string, string>;
   journal: string | null;
+  markers: Map<string, string>;
+  /** What `freeSpace` reports. */
+  free: number | null;
   /** Makes the named operation throw at its next `from`th call, for `times` calls. */
-  fail(operation: keyof BackupFiles, from?: number, times?: number): void;
+  fail(operation: Operation, from?: number, times?: number): void;
   calls: Record<string, number>;
 };
 
 const bytesOf = (base64: string) => Uint8Array.from(Buffer.from(base64, 'base64'));
+const operationOf = (folder: PhotoFolder) => (folder === 'photos' ? null : folder.split(':')[1]);
 
 export function memoryFiles(): MemoryFiles {
   const folders = new Map<PhotoFolder, Map<string, string>>();
   const failing = new Map<string, [number, number]>();
   const calls: Record<string, number> = {};
+  const outgoing = new Set<string>();
   const guard = (operation: string) => {
     calls[operation] = (calls[operation] ?? 0) + 1;
     const range = failing.get(operation);
@@ -27,6 +35,8 @@ export function memoryFiles(): MemoryFiles {
     folders,
     backups: new Map(),
     journal: null,
+    markers: new Map(),
+    free: null,
     calls,
     fail(operation, from = 1, times = Infinity) {
       failing.set(operation, [(calls[operation] ?? 0) + from, times]);
@@ -69,23 +79,66 @@ export function memoryFiles(): MemoryFiles {
       folders.set(to, moving);
       folders.delete(from);
     },
+    async folderBytes(name) {
+      guard('folderBytes');
+      return [...(folders.get(name)?.values() ?? [])].reduce((total, data) => total + bytesOf(data).length, 0);
+    },
+    async operations() {
+      guard('operations');
+      const ids = new Set<string>(files.markers.keys());
+      for (const name of folders.keys()) {
+        const id = operationOf(name);
+        if (id) ids.add(id);
+      }
+      return [...ids].sort();
+    },
+    async removeOperation(id) {
+      guard('removeOperation');
+      for (const name of [...folders.keys()]) if (operationOf(name) === id) folders.delete(name);
+      files.markers.delete(id);
+    },
+    async readMarker(id) {
+      guard('readMarker');
+      return files.markers.get(id) ?? null;
+    },
+    async writeMarker(id, text) {
+      guard('writeMarker');
+      files.markers.set(id, text);
+    },
+    async removeMarker(id) {
+      guard('removeMarker');
+      files.markers.delete(id);
+    },
     async readJournal() {
       guard('readJournal');
       return files.journal;
     },
-    async writeJournal(text) {
-      guard('writeJournal');
+    async publishJournal(text) {
+      guard('publishJournal');
+      if (files.journal !== null) throw new Error('A journal is already there.');
       files.journal = text;
     },
     async removeJournal() {
       guard('removeJournal');
       files.journal = null;
     },
+    async freeSpace() {
+      guard('freeSpace');
+      return files.free;
+    },
+    async fileBytes(uri) {
+      guard('fileBytes');
+      return files.backups.get(uri)?.length ?? null;
+    },
     async createBackup(name) {
       guard('createBackup');
+      for (const old of outgoing) files.backups.delete(old);
+      outgoing.clear();
       const uri = `memory://${name}`;
       files.backups.set(uri, '');
+      outgoing.add(uri);
       return {
+        uri,
         append: async (text) => {
           guard('append');
           files.backups.set(uri, files.backups.get(uri)! + text);
@@ -103,10 +156,21 @@ export function memoryFiles(): MemoryFiles {
     },
     async discardBackup(uri) {
       guard('discardBackup');
-      files.backups.delete(uri);
+      if (outgoing.has(uri)) files.backups.delete(uri);
+      outgoing.delete(uri);
+    },
+    async clearOutgoing() {
+      guard('clearOutgoing');
+      for (const uri of outgoing) files.backups.delete(uri);
+      outgoing.clear();
     },
   };
   return files;
+}
+
+/** Every folder and marker that belongs to a restore, rather than to the images in use. */
+export function restoreLeftovers(files: MemoryFiles): string[] {
+  return [...[...files.folders.keys()].filter((name) => name !== 'photos'), ...[...files.markers.keys()].map((id) => `marker:${id}`)];
 }
 
 /** A small image's worth of made-up bytes, different for each `seed`. */
@@ -121,4 +185,9 @@ export function breakMultiSet(times = Infinity) {
   let left = times;
   mock.mockImplementation((...args: unknown[]) => (left-- > 0 ? Promise.reject(new Error('disk full')) : working(...args)));
   return () => mock.mockImplementation(working);
+}
+
+/** Puts the write gate back as a fresh launch has it, between tests. */
+export function resetRestoreState() {
+  setRestoreUnresolved(false);
 }

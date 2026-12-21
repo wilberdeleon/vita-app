@@ -8,6 +8,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 jest.mock('../lib/haptics', () => ({ vitaHaptic: () => undefined }));
 jest.mock('expo-router', () => ({
+  Stack: Object.assign(() => null, { Screen: () => null }),
   router: { back: jest.fn(), push: jest.fn(), replace: jest.fn(), dismissTo: jest.fn(), dismissAll: jest.fn(), canDismiss: () => true },
   Redirect: () => null,
   useLocalSearchParams: () => ({}),
@@ -15,25 +16,30 @@ jest.mock('expo-router', () => ({
 jest.mock('../lib/backup/files', () => {
   const { memoryFiles } = jest.requireActual('./backupHarness');
   return {
+    ...jest.requireActual('../lib/backup/files'),
     deviceBackupFiles: memoryFiles(),
     pickBackupFile: jest.fn(),
     shareBackup: jest.fn(async () => undefined),
     discardPickedBackup: jest.fn(async () => undefined),
   };
 });
-jest.mock('../lib/backup/reload', () => ({ reloadEverything: jest.fn(), useDataGeneration: () => 0 }));
+jest.mock('../lib/backup/reload', () => ({ ...jest.requireActual('../lib/backup/reload'), reloadEverything: jest.fn() }));
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { Alert, Text } from 'react-native';
 import { act, type ReactTestRenderer } from 'react-test-renderer';
+import RootLayout from '../app/_layout';
 import BackupAndRestore from '../app/(vita)/settings/backup';
+import { RestoreRecovery } from '../features/settings/RestoreRecovery';
+import { isRestoreUnresolved } from '../lib/daily/writeGate';
+import { WaterProvider } from '../lib/water';
 import Settings from '../app/(vita)/settings/index';
-import { createBackup } from '../lib/backup';
+import { createBackup, recoverInterruptedRestore } from '../lib/backup';
 import { deviceBackupFiles, discardPickedBackup, pickBackupFile, shareBackup } from '../lib/backup/files';
 import { reloadEverything } from '../lib/backup/reload';
 import { todayLogDate } from '../lib/daily';
-import { image, type MemoryFiles } from './backupHarness';
+import { breakMultiSet, image, resetRestoreState, restoreLeftovers, type MemoryFiles } from './backupHarness';
 import { launch, put, quit, settle } from './safetyHarness';
 
 const files = deviceBackupFiles as MemoryFiles;
@@ -68,6 +74,8 @@ beforeEach(async () => {
   files.folders.clear();
   files.backups.clear();
   files.journal = null;
+  files.markers.clear();
+  resetRestoreState();
   await put('vita:v1:journey:weight', [{ id: 'w', loggedAt: new Date().toISOString(), weightKg: 80, enteredUnit: 'kg' }]);
   await put(`vita:v1:water:log:${TODAY}`, [{ id: 'd', logDate: TODAY, loggedAt: new Date().toISOString(), amountMl: 500, enteredAmount: 500, enteredUnit: 'ml' }]);
   files.folders.set('photos', new Map([['j1/p.jpg', image(1)]]));
@@ -130,14 +138,14 @@ it('checks a backup, shows what it holds, asks, then replaces everything with it
 });
 
 it('explains a damaged file, and changes nothing', async () => {
-  files.backups.set('memory://broken', '{"t":"vita-backup","v":1,"createdAt":"2026-12-01T00:00:00.000Z","app":"1.0.0"}\n{"t":"key"');
+  files.backups.set('memory://broken', '{"t":"vita-backup","v":2,"createdAt":"2026-12-01T00:00:00.000Z","app":"1.0.0"}\n{"t":"key"');
   (pickBackupFile as jest.Mock).mockResolvedValue('memory://broken');
   const before = await stored();
   const { tree } = await launch(<BackupAndRestore />);
   await press(tree, 'Restore from a Backup');
   expect(words(tree)).toContain('This backup is damaged, so it was not used. Nothing was changed.');
   expect(await stored()).toEqual(before);
-  expect(files.folders.has('staged')).toBe(false);
+  expect(restoreLeftovers(files)).toEqual([]);
 });
 
 it('can be cancelled after checking, leaving everything as it was', async () => {
@@ -148,7 +156,7 @@ it('can be cancelled after checking, leaving everything as it was', async () => 
   await press(tree, 'Restore from a Backup');
   await press(tree, 'Cancel');
   expect(words(tree)).toContain('Create Backup');
-  expect(files.folders.has('staged')).toBe(false);
+  expect(restoreLeftovers(files)).toEqual([]);
   expect(await stored()).toEqual(before);
   expect(discardPickedBackup).toHaveBeenCalledWith(made.uri);
 });
@@ -160,4 +168,83 @@ it('does nothing when no file is chosen', async () => {
   await press(tree, 'Restore from a Backup');
   expect(words(tree)).toContain('Restore from a Backup');
   expect(await stored()).toEqual(before);
+});
+
+describe('when a restore cannot be finished or undone', () => {
+  async function unresolvedRestore() {
+    const made = await createBackup(files, '1.0.0');
+    await put('vita:v1:journey:weight', [{ id: 'since', loggedAt: new Date().toISOString(), weightKg: 79, enteredUnit: 'kg' }]);
+    const before = await stored();
+    (pickBackupFile as jest.Mock).mockResolvedValue(made.uri);
+    const { tree } = await launch(<BackupAndRestore />);
+    await press(tree, 'Restore from a Backup');
+    await press(tree, 'Replace everything with this backup');
+    const repair = breakMultiSet();
+    await answer(alert, 'Replace');
+    return { before, repair };
+  }
+
+  it('says nothing has finished, and stops every change', async () => {
+    const { repair } = await unresolvedRestore();
+    repair();
+    expect(isRestoreUnresolved()).toBe(true);
+    expect(files.journal).not.toBeNull();
+    // No "restored" and no claim that records are as they were.
+    expect(alert.mock.calls.map((call) => call[0])).not.toContain('Backup restored');
+  });
+
+  it('shows only the recovery screen at launch, with nothing mounted that could write', async () => {
+    const { repair } = await unresolvedRestore();
+    await quit();
+    // At launch it is tried again, and still cannot be settled.
+    const { tree } = await launch(<RootLayout />);
+    await settle();
+    repair();
+    expect(words(tree)).toContain('A restore isn’t finished');
+    // Only the probe's own providers: the layout mounted none of its own.
+    expect(tree.root.findAllByType(WaterProvider)).toHaveLength(1);
+  });
+
+  it('opens the app as usual once launch has settled it', async () => {
+    const { before, repair } = await unresolvedRestore();
+    repair();
+    await quit();
+    const { tree } = await launch(<RootLayout />);
+    await settle();
+    expect(words(tree)).not.toContain('A restore isn’t finished');
+    expect(tree.root.findAllByType(WaterProvider)).toHaveLength(2);
+    expect(alert.mock.calls[alert.mock.calls.length - 1][0]).toBe('A restore did not finish');
+    expect(await stored()).toEqual(before);
+  });
+
+  it('is settled by Try Again, which puts back what was there, and then the app returns', async () => {
+    const { before, repair } = await unresolvedRestore();
+    await quit();
+    const { tree } = await launch(<RestoreRecovery files={files} />);
+    await press(tree, 'Try Again');
+    expect(words(tree)).toMatch(/still didn’t work/);
+    expect(isRestoreUnresolved()).toBe(true);
+    repair();
+    await press(tree, 'Try Again');
+    expect(isRestoreUnresolved()).toBe(false);
+    expect(alert.mock.calls[alert.mock.calls.length - 1][0]).toBe('Restore undone');
+    expect(reloadEverything).toHaveBeenCalled();
+    expect(await stored()).toEqual(before);
+  });
+
+  it('can be left as it is, if the person chooses, after a warning, touching no record', async () => {
+    const { repair } = await unresolvedRestore();
+    repair();
+    const now = await stored();
+    await quit();
+    const { tree } = await launch(<RestoreRecovery files={files} />);
+    await press(tree, 'Keep Everything as It Is');
+    expect(alert.mock.calls[alert.mock.calls.length - 1][1]).toMatch(/can’t be undone/);
+    expect(isRestoreUnresolved()).toBe(true);
+    await answer(alert, 'Keep as It Is');
+    expect(isRestoreUnresolved()).toBe(false);
+    expect(files.journal).toBeNull();
+    expect(await stored()).toEqual(now);
+    expect(await recoverInterruptedRestore(files)).toBeNull();
+  });
 });

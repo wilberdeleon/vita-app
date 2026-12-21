@@ -5,6 +5,7 @@
  */
 
 import { useSyncExternalStore } from 'react';
+import { isRestoreUnresolved, subscribeRestoreUnresolved } from '../daily/writeGate';
 
 let generation = 0;
 const listeners = new Set<() => void>();
@@ -22,4 +23,9 @@ export function useDataGeneration(): number {
     },
     () => generation,
   );
+}
+
+/** True while a restore is unresolved: the app shows only the recovery screen (see `daily/writeGate.ts`). */
+export function useRestoreUnresolved(): boolean {
+  return useSyncExternalStore(subscribeRestoreUnresolved, isRestoreUnresolved);
 }

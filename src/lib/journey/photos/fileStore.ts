@@ -13,6 +13,7 @@
  */
 
 import { Directory, File, Paths } from 'expo-file-system';
+import { guardWrite } from '../../daily/writeGate';
 import { PHOTO_FILE_PATTERN } from './model';
 
 export interface PhotoFileStore {
@@ -31,20 +32,23 @@ function assertOwned(file: string) {
 }
 
 export const documentPhotoFileStore: PhotoFileStore = {
-  async copyIn(sourceUri, file) {
-    assertOwned(file);
-    const [journeyFolder, name] = file.split('/');
-    const folder = new Directory(Paths.document, ROOT, journeyFolder);
-    folder.create({ intermediates: true, idempotent: true });
-    await new File(sourceUri).copy(new File(folder, name));
-  },
+  // Both are refused while a restore runs or is unresolved: it is replacing this folder.
+  copyIn: (sourceUri, file) =>
+    guardWrite(async () => {
+      assertOwned(file);
+      const [journeyFolder, name] = file.split('/');
+      const folder = new Directory(Paths.document, ROOT, journeyFolder);
+      folder.create({ intermediates: true, idempotent: true });
+      await new File(sourceUri).copy(new File(folder, name));
+    }),
 
-  async remove(file) {
-    assertOwned(file);
-    const target = new File(Paths.document, ROOT, file);
-    if (target.exists) target.delete();
-    if (new File(Paths.document, ROOT, file).exists) throw new Error('The photo file is still there.');
-  },
+  remove: (file) =>
+    guardWrite(async () => {
+      assertOwned(file);
+      const target = new File(Paths.document, ROOT, file);
+      if (target.exists) target.delete();
+      if (new File(Paths.document, ROOT, file).exists) throw new Error('The photo file is still there.');
+    }),
 
   uriFor(file) {
     return new File(Paths.document, ROOT, file).uri;

@@ -2,22 +2,34 @@
  * The files a backup and a restore touch, behind one small interface so the
  * logic can be tested without a phone.
  *
- * Folders, all in VITA's own app storage:
+ * Everything is in VITA's own app storage:
  *
- *   photos    Documents/journey-photos      the images VITA owns (see `journey/photos/fileStore.ts`)
- *   staged    Documents/vita-restore/staged images from a backup, checked, not yet in use
- *   previous  Documents/vita-restore/previous the images a restore replaced, until it is confirmed
+ *   Documents/journey-photos/                 the images VITA owns (see `journey/photos/fileStore.ts`)
+ *   Documents/vita-restore/<id>/staged/       one restore's images from the backup, checked, not yet in use
+ *   Documents/vita-restore/<id>/previous/     the images that restore replaced, until it is settled
+ *   Documents/vita-restore/<id>/done.json     written once that restore is verified: it is final
+ *   Documents/vita-restore/journal.json       the restore in progress, and everything it replaced
  *
- * The restore journal is `Documents/vita-restore/journal.json`. Backup files
- * are written to the cache folder and deleted once shared.
+ * Each restore has its own `<id>`, so files left by an earlier one can never
+ * be taken for the current one's. Backup files are written to the cache
+ * folder and deleted once shared.
  */
 
 import { Directory, File, Paths } from 'expo-file-system';
 import { Share } from 'react-native';
+import { InvalidBackupError, MAX_LINE_CHARS, TOO_LARGE } from './format';
 
-export type PhotoFolder = 'photos' | 'staged' | 'previous';
+/** The images in use, or one restore's own folders. */
+export type PhotoFolder = 'photos' | `staged:${string}` | `previous:${string}`;
+export const stagedFolder = (id: string): PhotoFolder => `staged:${id}`;
+export const previousFolder = (id: string): PhotoFolder => `previous:${id}`;
+
+/** A restore's id: also a folder name, so nothing that could be a path. */
+export const OPERATION_ID = /^[a-z0-9]{12,40}$/;
 
 export interface BackupWriter {
+  /** Where the file is being written, so a failed one can be deleted. */
+  uri: string;
   append(text: string): Promise<void>;
   /** Finishes the file and returns where it is. */
   finish(): Promise<string>;
@@ -32,18 +44,42 @@ export interface BackupFiles {
   digest(folder: PhotoFolder, path: string): Promise<string>;
   exists(folder: PhotoFolder): Promise<boolean>;
   remove(folder: PhotoFolder): Promise<void>;
-  /** Renames a whole folder. `to` must not exist. */
+  /** Renames a whole folder. Throws if `to` exists. */
   move(from: PhotoFolder, to: PhotoFolder): Promise<void>;
+  /** The bytes every file in a folder takes. */
+  folderBytes(folder: PhotoFolder): Promise<number>;
+
+  /** The id of every restore that has files on the phone. */
+  operations(): Promise<string[]>;
+  /** Deletes everything one restore left: its staged and set-aside images, and its marker. */
+  removeOperation(id: string): Promise<void>;
+  readMarker(id: string): Promise<string | null>;
+  /** Writes a restore's marker and reads it back. Throws if it does not read back the same. */
+  writeMarker(id: string, text: string): Promise<void>;
+  removeMarker(id: string): Promise<void>;
 
   readJournal(): Promise<string | null>;
-  writeJournal(text: string): Promise<void>;
+  /**
+   * Puts the journal in place: written aside, read back, moved into place,
+   * read back again. Throws if a journal is already there, or any step
+   * fails; then no journal it wrote is left.
+   */
+  publishJournal(text: string): Promise<void>;
   removeJournal(): Promise<void>;
 
+  /** Free space on the phone in bytes, or `null` if it cannot be told. */
+  freeSpace(): Promise<number | null>;
+  /** A file's size in bytes, or `null` if it cannot be told. */
+  fileBytes(uri: string): Promise<number | null>;
+
+  /** Starts a backup file, after deleting any left from before. */
   createBackup(name: string): Promise<BackupWriter>;
-  /** Reads a backup a line at a time. `null` at the end. */
+  /** Reads a backup a line at a time. `null` at the end. Throws `InvalidBackupError` for a line too long to be VITA's. */
   openBackup(uri: string): Promise<{ next(): Promise<string | null>; close(): void }>;
-  /** Deletes a backup this app wrote or was handed. */
+  /** Deletes a backup this app wrote. */
   discardBackup(uri: string): Promise<void>;
+  /** Deletes every backup this app wrote and still holds: they hold health records. */
+  clearOutgoing(): Promise<void>;
 }
 
 /* ── on the phone ──────────────────────────────────────────────────── */
@@ -51,27 +87,37 @@ export interface BackupFiles {
 const RESTORE = 'vita-restore';
 const OUTGOING = 'vita-backup';
 
+function operationFolder(id: string): Directory {
+  if (!OPERATION_ID.test(id)) throw new Error('Not a restore id.');
+  return new Directory(Paths.document, RESTORE, id);
+}
+
 function folder(name: PhotoFolder): Directory {
   if (name === 'photos') return new Directory(Paths.document, 'journey-photos');
-  return new Directory(Paths.document, RESTORE, name);
+  const [part, id] = name.split(':');
+  return new Directory(operationFolder(id), part === 'staged' ? 'staged' : 'previous');
 }
 const fileIn = (name: PhotoFolder, path: string) => new File(folder(name), ...path.split('/'));
-const journal = () => new File(Paths.document, RESTORE, 'journal.json');
+const restoreFile = (name: string) => new File(Paths.document, RESTORE, name);
+const marker = (id: string) => new File(operationFolder(id), 'done.json');
 
 const CHUNK = 1 << 20;
 
+function filesIn(root: Directory): File[] {
+  if (!root.exists) return [];
+  const found: File[] = [];
+  for (const journey of root.list()) {
+    if (!(journey instanceof Directory)) continue;
+    for (const item of journey.list()) if (item instanceof File) found.push(item);
+  }
+  return found;
+}
+
 export const deviceBackupFiles: BackupFiles = {
   async list(name) {
-    const root = folder(name);
-    if (!root.exists) return [];
-    const paths: string[] = [];
-    for (const journey of root.list()) {
-      if (!(journey instanceof Directory)) continue;
-      for (const item of journey.list()) {
-        if (item instanceof File) paths.push(`${journey.name}/${item.name}`);
-      }
-    }
-    return paths.sort();
+    return filesIn(folder(name))
+      .map((file) => `${file.parentDirectory.name}/${file.name}`)
+      .sort();
   },
 
   readBase64: (name, path) => fileIn(name, path).base64(),
@@ -103,20 +149,82 @@ export const deviceBackupFiles: BackupFiles = {
     await folder(from).move(destination);
   },
 
-  async readJournal() {
-    const file = journal();
+  async folderBytes(name) {
+    return filesIn(folder(name)).reduce((total, file) => total + (file.size ?? 0), 0);
+  },
+
+  async operations() {
+    const root = new Directory(Paths.document, RESTORE);
+    if (!root.exists) return [];
+    return root
+      .list()
+      .filter((item): item is Directory => item instanceof Directory && OPERATION_ID.test(item.name))
+      .map((item) => item.name);
+  },
+
+  async removeOperation(id) {
+    const target = operationFolder(id);
+    if (target.exists) target.delete();
+  },
+
+  async readMarker(id) {
+    const file = marker(id);
     return file.exists ? file.text() : null;
   },
 
-  async writeJournal(text) {
-    const file = journal();
+  async writeMarker(id, text) {
+    const file = marker(id);
     file.parentDirectory.create({ intermediates: true, idempotent: true });
     await file.write(text);
+    if ((await marker(id).text()) !== text) throw new Error('The marker did not read back.');
+  },
+
+  async removeMarker(id) {
+    const file = marker(id);
+    if (file.exists) file.delete();
+  },
+
+  async readJournal() {
+    const file = restoreFile('journal.json');
+    return file.exists ? file.text() : null;
+  },
+
+  async publishJournal(text) {
+    const target = restoreFile('journal.json');
+    if (target.exists) throw new Error('A journal is already there.');
+    const aside = restoreFile('journal.next');
+    aside.parentDirectory.create({ intermediates: true, idempotent: true });
+    let moved = false;
+    try {
+      if (aside.exists) aside.delete();
+      await aside.write(text);
+      if ((await restoreFile('journal.next').text()) !== text) throw new Error('The journal did not read back.');
+      // A rename: the journal is either all there or not there.
+      aside.move(target);
+      moved = true;
+      if ((await restoreFile('journal.json').text()) !== text) throw new Error('The journal did not read back.');
+    } catch (error) {
+      const left = restoreFile(moved ? 'journal.json' : 'journal.next');
+      if (left.exists) left.delete();
+      throw error;
+    }
   },
 
   async removeJournal() {
-    const file = journal();
+    const file = restoreFile('journal.json');
     if (file.exists) file.delete();
+    const aside = restoreFile('journal.next');
+    if (aside.exists) aside.delete();
+  },
+
+  async freeSpace() {
+    const free = Paths.availableDiskSpace;
+    return Number.isFinite(free) && free > 0 ? free : null;
+  },
+
+  async fileBytes(uri) {
+    const size = new File(uri).size;
+    return typeof size === 'number' && Number.isFinite(size) ? size : null;
   },
 
   async createBackup(name) {
@@ -127,6 +235,7 @@ export const deviceBackupFiles: BackupFiles = {
     const file = new File(outgoing, name);
     file.create();
     return {
+      uri: file.uri,
       append: (text) => file.write(text, { append: true }),
       finish: async () => file.uri,
     };
@@ -152,6 +261,8 @@ export const deviceBackupFiles: BackupFiles = {
           }
           const parts = (pending + text).split('\n');
           pending = parts.pop()!;
+          // No line of VITA's is this long, so this is not a backup to keep reading.
+          if (pending.length > MAX_LINE_CHARS) throw new InvalidBackupError(TOO_LARGE);
           lines.push(...parts);
         }
         return lines.shift() ?? null;
@@ -162,7 +273,12 @@ export const deviceBackupFiles: BackupFiles = {
 
   async discardBackup(uri) {
     const file = new File(uri);
-    if (file.exists) file.delete();
+    if (isInside(file.uri, new Directory(Paths.cache, OUTGOING).uri) && file.exists) file.delete();
+  },
+
+  async clearOutgoing() {
+    const outgoing = new Directory(Paths.cache, OUTGOING);
+    if (outgoing.exists) outgoing.delete();
   },
 };
 
@@ -179,9 +295,49 @@ export async function shareBackup(uri: string): Promise<void> {
   await Share.share({ url: uri });
 }
 
+/** Whether `uri` is a file inside `folderUri`, by its plain path: no `..`, no escapes. */
+export function isInside(uri: string, folderUri: string): boolean {
+  const root = folderUri.endsWith('/') ? folderUri : `${folderUri}/`;
+  if (!uri.startsWith(root) || uri.length === root.length) return false;
+  const rest = uri.slice(root.length);
+  return !rest.split('/').some((part) => part === '' || part === '.' || part === '..' || /%2e|%2f|%5c/i.test(part));
+}
+
+/**
+ * The folders where the picker's copy of a chosen file can be: VITA's own
+ * temporary folder (the app container's `tmp/`, beside `Documents/`) and its
+ * cache. Nothing outside them is ever deleted as a "picked copy".
+ */
+function pickedCopyFolders(): string[] {
+  const documents = Paths.document.uri;
+  const container = documents.replace(/Documents\/?$/, '');
+  const folders = [Paths.cache.uri];
+  if (container !== documents) folders.push(`${container}tmp/`);
+  return folders;
+}
+
+/** Copies that could not be deleted yet. Each later discard tries them again. */
+const undeleted = new Set<string>();
+
+/** Whether `uri` is the kind of copy the picker makes for VITA, which VITA may delete. */
+export function isPickedCopy(uri: string, folders = pickedCopyFolders()): boolean {
+  return folders.some((root) => isInside(uri, root));
+}
+
 /** Deletes a picked backup once used, but only VITA's own temporary copy, never a file elsewhere. */
 export async function discardPickedBackup(uri: string): Promise<void> {
-  const file = new File(uri);
-  const temporary = file.uri.startsWith(Paths.cache.uri) || file.uri.includes('/tmp/');
-  if (temporary && file.exists) file.delete();
+  for (const target of new Set([uri, ...undeleted])) {
+    if (!isPickedCopy(target)) {
+      undeleted.delete(target);
+      continue;
+    }
+    try {
+      const file = new File(target);
+      if (file.exists) file.delete();
+      undeleted.delete(target);
+    } catch {
+      // It holds health records: keep trying whenever another is discarded.
+      undeleted.add(target);
+    }
+  }
 }

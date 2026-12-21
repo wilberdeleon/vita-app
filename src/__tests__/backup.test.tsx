@@ -14,6 +14,8 @@ import { act } from 'react-test-renderer';
 import {
   InvalidBackupError,
   checkBackup,
+  previousFolder,
+  stagedFolder,
   createBackup,
   discardCheckedBackup,
   recoverInterruptedRestore,
@@ -22,7 +24,8 @@ import {
 } from '../lib/backup';
 import { shiftLogDate, todayLogDate } from '../lib/daily';
 import { createWaterEntry } from '../lib/water';
-import { breakMultiSet, image, memoryFiles, type MemoryFiles } from './backupHarness';
+import { RefusedError } from '../lib/daily';
+import { breakMultiSet, image, memoryFiles, resetRestoreState, restoreLeftovers, type MemoryFiles } from './backupHarness';
 import { launch, put, quit, settle } from './safetyHarness';
 
 const TODAY = todayLogDate();
@@ -165,6 +168,7 @@ async function backUp(files: MemoryFiles) {
 
 beforeEach(async () => {
   await AsyncStorage.clear();
+  resetRestoreState();
 });
 afterEach(async () => {
   await quit();
@@ -187,7 +191,7 @@ describe('a backup and its restore', () => {
     delete (before.values as Record<string, string>)['vita:v1:cache:food:abc'];
     expect(after).toEqual(before);
     expect(files.journal).toBeNull();
-    expect(files.folders.has('staged') || files.folders.has('previous')).toBe(false);
+    expect(restoreLeftovers(files)).toEqual([]);
 
     const { app } = await launch();
     expect(app().journeys.active?.id).toBe('j-now');
@@ -296,7 +300,8 @@ describe('a file that cannot be restored', () => {
     ['an empty file', () => '', /isn't a VITA backup/],
     ['some other file', () => 'Dear diary,\nnot a backup', /isn't a VITA backup/],
     ['a JSON file', () => '{"journeys":[]}', /isn't a VITA backup/],
-    ['a newer version', (lines) => [edit(lines[0], (item) => (item.v = 2)), ...lines.slice(1)].join('\n'), /newer version/],
+    ['a newer version', (lines) => [edit(lines[0], (item) => (item.v = 3)), ...lines.slice(1)].join('\n'), /newer version/],
+    ['a version 1 file from a test build', (lines) => [edit(lines[0], (item) => (item.v = 1)), ...lines.slice(1)].join('\n'), /test version/],
     ['one cut short before its end', (lines) => lines.slice(0, -1).join('\n'), /isn't complete/],
     ['one cut short in a line', (lines) => lines.join('\n').slice(0, -900), /damaged|isn't complete/],
     [
@@ -330,7 +335,7 @@ describe('a file that cannot be restored', () => {
     await expect(checkBackup(files, 'memory://bad')).rejects.toThrow(reason);
     await expect(checkBackup(files, 'memory://bad')).rejects.toBeInstanceOf(InvalidBackupError);
     expect(await everything(files)).toEqual(before);
-    expect(files.folders.has('staged')).toBe(false);
+    expect(restoreLeftovers(files)).toEqual([]);
     expect(files.journal).toBeNull();
   });
 
@@ -345,10 +350,10 @@ describe('a file that cannot be restored', () => {
     await seed(EVERYTHING, IMAGES, files);
     const backup = await backUp(files);
     const before = await everything(files);
-    await checkBackup(files, backup.uri);
-    expect(files.folders.get('staged')?.size).toBe(3);
-    await discardCheckedBackup(files);
-    expect(files.folders.has('staged')).toBe(false);
+    const checked = await checkBackup(files, backup.uri);
+    expect(files.folders.get(stagedFolder(checked.id))?.size).toBe(3);
+    await discardCheckedBackup(files, checked);
+    expect(restoreLeftovers(files)).toEqual([]);
     expect(await everything(files)).toEqual(before);
   });
 });
@@ -365,37 +370,57 @@ describe('a restore that fails partway', () => {
     return { files, backup, before: await everything(files) };
   }
 
-  const CASES: [string, (files: MemoryFiles) => (() => void) | void][] = [
+  const CASES: [string, (files: MemoryFiles, backup: { id: string }) => (() => void) | void][] = [
+    ['the journal cannot be published', (files) => files.fail('publishJournal', 1, 1)],
     ['the stored values cannot be replaced', () => breakMultiSet(1)],
     ['the images cannot be moved in', (files) => files.fail('move', 2, 1)],
     [
       'the result is not what the backup holds',
-      (files) => {
+      (files, backup) => {
         const real = files.digest;
-        files.digest = async (folder, path) => (folder === 'photos' ? 'wrong' : real(folder, path));
+        // Once the images are swapped, one of them reads back wrong.
+        files.digest = async (folder, path) =>
+          folder === 'photos' && files.folders.has(previousFolder(backup.id)) ? '0'.repeat(64) : real(folder, path);
       },
     ],
-    ['it cannot be confirmed', (files) => files.fail('removeJournal', 1, 1)],
-    ['nothing can be confirmed, even putting back', (files) => files.fail('removeJournal')],
+    ['it cannot be marked final', (files) => files.fail('writeMarker', 1, 1)],
   ];
 
   it.each(CASES)('puts everything back when %s', async (_why, breakIt) => {
     const { files, backup, before } = await ready();
-    const repair = breakIt(files);
+    const repair = breakIt(files, backup);
     const outcome = await restoreBackup(files, backup);
     repair?.();
     expect(outcome).toBe('unchanged');
     expect(await everything(files)).toEqual(before);
-    expect(files.folders.has('staged') || files.folders.has('previous')).toBe(false);
+    expect(files.journal).toBeNull();
+    expect(restoreLeftovers(files)).toEqual([]);
   });
 
-  it('says it does not know, keeps the journal, and the next launch puts everything back', async () => {
+  it('stays restored when only tidying up afterwards fails, and is tidied at the next launch', async () => {
+    const { files, backup } = await ready();
+    files.fail('removeJournal', 1, 1);
+    expect(await restoreBackup(files, backup)).toBe('restored');
+    const restored = await everything(files);
+    expect(files.journal).not.toBeNull();
+    // Changes are allowed: the restore is final.
+    await put('vita:v1:water:goal', { amount: 3, unit: 'l' });
+    const after = await everything(files);
+    expect(after).not.toEqual(restored);
+
+    expect(await recoverInterruptedRestore(files)).toBe('restored');
+    expect(await everything(files)).toEqual(after);
+    expect(files.journal).toBeNull();
+    expect(restoreLeftovers(files)).toEqual([]);
+  });
+
+  it('says it is unresolved, keeps the journal, and the next launch puts everything back', async () => {
     const { files, backup, before } = await ready();
     const repair = breakMultiSet();
-    expect(await restoreBackup(files, backup)).toBe('unknown');
+    expect(await restoreBackup(files, backup)).toBe('unresolved');
     expect(files.journal).not.toBeNull();
     // Nothing more may be restored over it meanwhile.
-    expect(await restoreBackup(files, backup)).toBe('unknown');
+    await expect(restoreBackup(files, backup)).rejects.toBeInstanceOf(RefusedError);
     repair();
 
     expect(await recoverInterruptedRestore(files)).toBe('unchanged');
@@ -404,34 +429,10 @@ describe('a restore that fails partway', () => {
     expect(await recoverInterruptedRestore(files)).toBeNull();
   });
 
-  it.each([
-    ['before anything moved', async () => undefined],
-    ['with the images swapped', async (files: MemoryFiles) => {
-      await files.move('photos', 'previous');
-      await files.move('staged', 'photos');
-    }],
-    ['with images and half the values replaced', async (files: MemoryFiles) => {
-      await files.move('photos', 'previous');
-      await files.move('staged', 'photos');
-      await AsyncStorage.removeItem('vita:v1:journey:weight');
-      await put('vita:v1:journey:journeys', EVERYTHING['vita:v1:journey:journeys']);
-    }],
-  ])('is undone at the next launch when the app closed %s', async (_when, getAsFar) => {
-    const { files, backup, before } = await ready();
-    // What restoreBackup writes before its first change, then the app closes.
-    files.journal = JSON.stringify({ phase: 'applying', hadPhotos: true, previous: Object.entries(before.values) });
-    await getAsFar(files);
-    expect(backup.photos.size).toBe(3);
-
-    expect(await recoverInterruptedRestore(files)).toBe('unchanged');
-    expect(await everything(files)).toEqual(before);
-    expect(files.journal).toBeNull();
-  });
-
   it('touches nothing when it finds a journal it cannot read', async () => {
     const { files, before } = await ready();
     files.journal = '{"phase":';
-    expect(await recoverInterruptedRestore(files)).toBe('unknown');
+    expect(await recoverInterruptedRestore(files)).toBe('untrusted');
     expect(await everything(files)).toEqual(before);
     expect(files.journal).toBe('{"phase":');
   });
@@ -441,10 +442,10 @@ describe('a restore that fails partway', () => {
     const { app } = await launch();
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    const realWrite = files.writeJournal;
-    files.writeJournal = async (text) => {
+    const realPublish = files.publishJournal;
+    files.publishJournal = async (text) => {
       await held;
-      return realWrite(text);
+      return realPublish(text);
     };
     const restoring = restoreBackup(files, backup);
     await settle();

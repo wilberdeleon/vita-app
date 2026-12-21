@@ -1,12 +1,22 @@
 /**
- * The VITA backup file, version 1.
+ * The VITA backup file, version 2.
  *
  * One line of JSON per item, written in this order:
  *
- *   {"t":"vita-backup","v":1,"createdAt":"…","app":"1.0.0"}
+ *   {"t":"vita-backup","v":2,"createdAt":"…","app":"1.0.0"}
  *   {"t":"key","k":"vita:v1:journey:weight","v":"<stored text>","h":"<sha-256 of v>"}
  *   {"t":"photo","f":"<journey>/<photo>.jpg","d":"<base64>","h":"<sha-256 of the image bytes>"}
- *   {"t":"end","keys":12,"photos":3,"h":"<sha-256 of the header line and every h, in order>"}
+ *   {"t":"end","keys":12,"photos":3,"h":"<sha-256 of the chain, below>"}
+ *
+ * The end line's checksum covers the chain: the header line, then for each
+ * item `["key", k, h]` or `["photo", f, h]`, then `["end", keys, photos]`, as
+ * JSON, one per line. So a changed key or file name, a changed value or image,
+ * an item moved, added or removed, or a changed count, all fail the check.
+ *
+ * Version 1 (made only by a test build) chained the content checksums
+ * without the keys and file names they belong to, so it could not show that
+ * a key or file name was unchanged. Version 1 files are refused, with a
+ * message asking for a new backup, rather than restored with weaker checks.
  *
  * - **Every stored value is copied as the text it is stored as.** Records VITA
  *   cannot read, conflicting versions and fields it does not know travel
@@ -19,14 +29,15 @@
  *
  * The file is plain ASCII, with anything else written as JSON `\u` escapes, so
  * it can be read in pieces without decoding UTF-8. The checksums catch damage,
- * not tampering: anyone with the file can read it and change it.
+ * not tampering: they are not a signature, and the file is not encrypted.
+ * Anyone with the file can read it, and change it and its checksums together.
  */
 
 import { NAMESPACE } from '../daily/keys';
 import { PHOTO_FILE_PATTERN } from '../journey/photos/model';
 
 export const BACKUP_FORMAT = 'vita-backup';
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 export const BACKUP_EXTENSION = 'vitabackup';
 
 const CACHE_PREFIX = `${NAMESPACE}:cache:`;
@@ -47,6 +58,37 @@ export type EndLine = { t: 'end'; keys: number; photos: number; h: string };
 
 /** Why a file cannot be restored, in words for the person. */
 export class InvalidBackupError extends Error {}
+
+/* ── limits ───────────────────────────────────────────────────────────── */
+
+// Generous for a personal health history, small enough that checking a file
+// cannot exhaust the phone. A larger file is refused before anything changes.
+/** The whole backup file. */
+export const MAX_BACKUP_BYTES = 4 * 1024 ** 3;
+/** One photo's image bytes. */
+export const MAX_PHOTO_BYTES = 40 * 1024 ** 2;
+/** One stored value, as text. */
+export const MAX_VALUE_CHARS = 16 * 1024 ** 2;
+/** Every stored value together, as text: these are held in memory while a backup is checked. */
+export const MAX_VALUES_CHARS = 64 * 1024 ** 2;
+export const MAX_KEYS = 50_000;
+export const MAX_PHOTOS = 20_000;
+/** The longest line: a photo line at its largest, with room for its fields. */
+export const MAX_LINE_CHARS = Math.ceil(MAX_PHOTO_BYTES / 3) * 4 + 4096;
+/** Kept free on the phone beyond what a backup or restore needs. */
+export const SPACE_MARGIN_BYTES = 100 * 1024 ** 2;
+
+export const TOO_LARGE = 'This backup is larger than VITA can check safely, so it was not used. Nothing was changed.';
+
+/** One line of the checksum chain, for an item. */
+export function chainEntry(item: { t: 'key'; k: string; h: string } | { t: 'photo'; f: string; h: string }): string {
+  return asciiJson(item.t === 'key' ? ['key', item.k, item.h] : ['photo', item.f, item.h]);
+}
+
+/** The end line's checksum, over the header line and every item's chain line, in order. */
+export function chainHash(header: string, entries: readonly string[], keys: number, photos: number): string {
+  return sha256([header, ...entries, asciiJson(['end', keys, photos])].join('\n'));
+}
 
 /** JSON with everything outside ASCII escaped. */
 export function asciiJson(value: unknown): string {
@@ -70,6 +112,8 @@ const K = new Uint32Array([
 ]);
 
 function utf8(text: string): Uint8Array {
+  // Built in on Hermes and Node; a journal can hold every stored value, so the byte-by-byte way is only a fallback.
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text);
   const bytes: number[] = [];
   for (const character of text) {
     const code = character.codePointAt(0)!;
@@ -119,6 +163,8 @@ export function sha256(input: string | Uint8Array): string {
 /* ── reading lines ───────────────────────────────────────────────────── */
 
 const NOT_A_BACKUP = "This file isn't a VITA backup.";
+const VERSION_ONE =
+  "This backup was made by a test version of VITA that couldn't fully check its backups, so it wasn't used. Nothing was changed. Make a new backup from that iPhone.";
 export const DAMAGED = 'This backup is damaged, so it was not used. Nothing was changed.';
 export const CUT_SHORT = "This backup isn't complete, so it was not used. Nothing was changed.";
 
@@ -132,6 +178,9 @@ function parse(line: string): Record<string, unknown> {
   throw new InvalidBackupError(DAMAGED);
 }
 
+/** A SHA-256 checksum as VITA writes it: 64 lowercase hex digits. */
+export const SHA256_HEX = /^[0-9a-f]{64}$/;
+
 export function readHeader(line: string | null): Header {
   if (line === null) throw new InvalidBackupError(NOT_A_BACKUP);
   let value: Record<string, unknown>;
@@ -144,7 +193,13 @@ export function readHeader(line: string | null): Header {
   if (typeof value.v !== 'number' || value.v > BACKUP_VERSION) {
     throw new InvalidBackupError('This backup was made by a newer version of VITA. Update VITA, then try again.');
   }
-  if (value.v !== BACKUP_VERSION || typeof value.createdAt !== 'string' || Number.isNaN(Date.parse(value.createdAt))) {
+  if (value.v === 1) throw new InvalidBackupError(VERSION_ONE);
+  if (
+    value.v !== BACKUP_VERSION ||
+    typeof value.app !== 'string' ||
+    typeof value.createdAt !== 'string' ||
+    Number.isNaN(Date.parse(value.createdAt))
+  ) {
     throw new InvalidBackupError(NOT_A_BACKUP);
   }
   return value as Header;
@@ -154,11 +209,17 @@ export function readHeader(line: string | null): Header {
 export function readItem(line: string): KeyLine | PhotoLine | EndLine {
   const value = parse(line);
   const text = (field: string) => typeof value[field] === 'string';
-  if (value.t === 'key' && text('k') && text('v') && text('h') && isBackedUpKey(value.k as string)) {
+  const hash = typeof value.h === 'string' && SHA256_HEX.test(value.h);
+  if (value.t === 'key' && text('k') && text('v') && hash && isBackedUpKey(value.k as string)) {
+    if ((value.v as string).length > MAX_VALUE_CHARS) throw new InvalidBackupError(TOO_LARGE);
     if (sha256(value.v as string) !== value.h) throw new InvalidBackupError(DAMAGED);
     return value as KeyLine;
   }
-  if (value.t === 'photo' && text('f') && text('d') && text('h') && isPhotoPath(value.f as string)) return value as PhotoLine;
-  if (value.t === 'end' && typeof value.keys === 'number' && typeof value.photos === 'number' && text('h')) return value as EndLine;
+  if (value.t === 'photo' && text('f') && text('d') && hash && isPhotoPath(value.f as string)) {
+    if ((value.d as string).length > Math.ceil(MAX_PHOTO_BYTES / 3) * 4) throw new InvalidBackupError(TOO_LARGE);
+    return value as PhotoLine;
+  }
+  const count = (field: string) => Number.isSafeInteger(value[field]) && (value[field] as number) >= 0;
+  if (value.t === 'end' && count('keys') && count('photos') && hash) return value as EndLine;
   throw new InvalidBackupError(DAMAGED);
 }

@@ -18,17 +18,19 @@
  */
 
 import { RecordConflictError, type HeldListener } from './storage';
+import { RefusedError, closeForRestore, reopenAfterRestore, taskRefusal } from './writeGate';
+
+export { RefusedError } from './writeGate';
 
 const queues = new Map<string, Promise<unknown>>();
-let paused = false;
-const PAUSED = 'VITA is restoring a backup. Nothing was changed; try again in a moment.';
 
 /**
  * Runs `task` when every earlier task on the same `records` has finished,
  * failed ones included. Refused while everything is paused for a restore.
  */
 export function exclusive<R>(records: string, task: () => Promise<R>): Promise<R> {
-  if (paused) return Promise.reject(new RefusedError(PAUSED));
+  const refusal = taskRefusal();
+  if (refusal) return Promise.reject(new RefusedError(refusal));
   const run = (queues.get(records) ?? Promise.resolve()).then(task);
   const settled = run.then(
     () => undefined,
@@ -43,16 +45,17 @@ export function exclusive<R>(records: string, task: () => Promise<R>): Promise<R
 
 /**
  * Runs `task` once every change already under way has finished, refusing new
- * ones until it is done. For replacing everything at once: a restore.
+ * ones until it is done. For replacing everything at once: a restore, and the
+ * backup that must hold one moment's records. See `writeGate.ts`.
  */
 export async function withEverythingPaused<R>(task: () => Promise<R>): Promise<R> {
-  if (paused) throw new RefusedError(PAUSED);
-  paused = true;
+  const refusal = taskRefusal();
+  if (refusal) throw new RefusedError(refusal);
   try {
-    await Promise.all(queues.values());
+    await closeForRestore(() => Promise.all(queues.values()));
     return await task();
   } finally {
-    paused = false;
+    reopenAfterRestore();
   }
 }
 
@@ -68,9 +71,6 @@ export function rememberForSession(forget: () => void) {
 export function forgetSession() {
   forgetters.forEach((forget) => forget());
 }
-
-/** A change that was turned down before anything was written. The message is for the person. */
-export class RefusedError extends Error {}
 
 /** Two records had to change together; one did, and it could not be changed back. */
 export class UnfinishedError extends Error {

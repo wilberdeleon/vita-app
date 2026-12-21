@@ -19,6 +19,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isRecord } from './guards';
+import { guardWrite } from './writeGate';
 
 /** Something is stored under `key`, but not in a form VITA can read. Never carries the contents. */
 export class UnreadableDataError extends Error {
@@ -60,12 +61,13 @@ export async function readPreference(key: string): Promise<unknown> {
   }
 }
 
-export async function writeJson(key: string, value: unknown): Promise<void> {
-  await AsyncStorage.setItem(key, JSON.stringify(value));
+/** Refused while a restore runs or is unresolved (see `writeGate.ts`). */
+export function writeJson(key: string, value: unknown): Promise<void> {
+  return guardWrite(() => AsyncStorage.setItem(key, JSON.stringify(value)));
 }
 
-export async function removeKey(key: string): Promise<void> {
-  await AsyncStorage.removeItem(key);
+export function removeKey(key: string): Promise<void> {
+  return guardWrite(() => AsyncStorage.removeItem(key));
 }
 
 export async function allKeys(): Promise<readonly string[]> {

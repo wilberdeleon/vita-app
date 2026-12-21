@@ -69,6 +69,16 @@ jest.mock('expo-file-system', () => {
     delete() {
       mockDisk.delete(this.uri);
     }
+    get size() {
+      return (mockDisk.get(this.uri) as Uint8Array | undefined)?.length ?? null;
+    }
+    move(destination: File) {
+      // As on iOS: a file is never moved onto one that exists.
+      if (mockDisk.has(destination.uri)) throw new Error('destination exists');
+      mockDisk.set(destination.uri, mockDisk.get(this.uri)!);
+      mockDisk.delete(this.uri);
+      this.uri = destination.uri;
+    }
     async write(content: string, options: { encoding?: string; append?: boolean } = {}) {
       const bytes = options.encoding === 'base64' ? Uint8Array.from(Buffer.from(content, 'base64')) : Uint8Array.from(Buffer.from(content, 'utf8'));
       const before = options.append ? (mockDisk.get(this.uri) as Uint8Array) : new Uint8Array();
@@ -92,7 +102,11 @@ jest.mock('expo-file-system', () => {
       };
     }
   }
-  return { Directory, File, Paths: { document: new Directory('file:///doc'), cache: new Directory('file:///cache') } };
+  return {
+    Directory,
+    File,
+    Paths: { document: new Directory('file:///app/Documents'), cache: new Directory('file:///app/Library/Caches'), availableDiskSpace: 1e12 },
+  };
 });
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -101,7 +115,8 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { checkBackup, createBackup, restoreBackup } from '../backup';
-import { deviceBackupFiles as files } from '../files';
+import { deviceBackupFiles as files, previousFolder, stagedFolder } from '../files';
+import { MAX_LINE_CHARS } from '../format';
 
 const photo = (seed: number, size: number) => Uint8Array.from({ length: size }, (_, i) => (i * 13 + seed) % 256);
 
@@ -112,24 +127,24 @@ beforeEach(async () => {
 
 it('round-trips records and images larger than one read, through the real file code', async () => {
   const big = photo(1, 3_000_000);
-  mockDisk.set('file:///doc/journey-photos', 'dir');
-  mockDisk.set('file:///doc/journey-photos/j1', 'dir');
-  mockDisk.set('file:///doc/journey-photos/j1/a.jpg', big);
-  mockDisk.set('file:///doc/journey-photos/j1/b.png', photo(2, 10));
+  mockDisk.set('file:///app/Documents/journey-photos', 'dir');
+  mockDisk.set('file:///app/Documents/journey-photos/j1', 'dir');
+  mockDisk.set('file:///app/Documents/journey-photos/j1/a.jpg', big);
+  mockDisk.set('file:///app/Documents/journey-photos/j1/b.png', photo(2, 10));
   await AsyncStorage.setItem('vita:v1:journey:weight', JSON.stringify([{ id: 'w', note: 'Ça — ✓ 体重' }]));
 
   const made = await createBackup(files, '1.0.0');
-  expect(made.uri).toMatch(/^file:\/\/\/cache\/vita-backup\/VITA backup .*\.vitabackup$/);
+  expect(made.uri).toMatch(/^file:\/\/\/app\/Library\/Caches\/vita-backup\/VITA backup .*\.vitabackup$/);
   // Plain ASCII, whatever the records say.
   expect([...(mockDisk.get(made.uri) as Uint8Array)].every((byte) => byte < 128)).toBe(true);
 
   await AsyncStorage.clear();
-  mockDisk.set('file:///doc/journey-photos/j1/a.jpg', photo(9, 5));
+  mockDisk.set('file:///app/Documents/journey-photos/j1/a.jpg', photo(9, 5));
   const backup = await checkBackup(files, made.uri);
   expect(await restoreBackup(files, backup)).toBe('restored');
 
-  expect(mockDisk.get('file:///doc/journey-photos/j1/a.jpg')).toEqual(big);
-  expect(mockDisk.get('file:///doc/journey-photos/j1/b.png')).toEqual(photo(2, 10));
+  expect(mockDisk.get('file:///app/Documents/journey-photos/j1/a.jpg')).toEqual(big);
+  expect(mockDisk.get('file:///app/Documents/journey-photos/j1/b.png')).toEqual(photo(2, 10));
   expect(await AsyncStorage.getItem('vita:v1:journey:weight')).toBe(JSON.stringify([{ id: 'w', note: 'Ça — ✓ 体重' }]));
   // Nothing set aside or staged is left.
   expect([...mockDisk.keys()].filter((path) => path.includes('vita-restore/'))).toEqual([]);
@@ -145,10 +160,51 @@ it('starts each backup in an empty folder, so no earlier one lingers', async () 
   expect(mockDisk.has(second.uri)).toBe(true);
 });
 
+const ID = 'abcdefghijkl0123';
+
 it('never moves a folder into one that already exists', async () => {
-  mockDisk.set('file:///doc/journey-photos', 'dir');
-  mockDisk.set('file:///doc/vita-restore', 'dir');
-  mockDisk.set('file:///doc/vita-restore/previous', 'dir');
-  await expect(files.move('photos', 'previous')).rejects.toThrow('already there');
-  expect(mockDisk.get('file:///doc/journey-photos')).toBe('dir');
+  mockDisk.set('file:///app/Documents/journey-photos', 'dir');
+  mockDisk.set('file:///app/Documents/vita-restore', 'dir');
+  mockDisk.set(`file:///app/Documents/vita-restore/${ID}`, 'dir');
+  mockDisk.set(`file:///app/Documents/vita-restore/${ID}/previous`, 'dir');
+  await expect(files.move('photos', previousFolder(ID))).rejects.toThrow('already there');
+  expect(mockDisk.get('file:///app/Documents/journey-photos')).toBe('dir');
 });
+
+it('keeps each restore in its own folder, and refuses an id that could be a path', async () => {
+  await files.writeBase64(stagedFolder(ID), 'j1/a.jpg', Buffer.from([1, 2, 3]).toString('base64'));
+  expect(mockDisk.has(`file:///app/Documents/vita-restore/${ID}/staged/j1/a.jpg`)).toBe(true);
+  expect(await files.operations()).toEqual([ID]);
+  await files.writeMarker(ID, 'done');
+  expect(await files.readMarker(ID)).toBe('done');
+  await files.removeOperation(ID);
+  expect([...mockDisk.keys()].filter((path) => path.includes(ID))).toEqual([]);
+  await expect(files.writeBase64(stagedFolder('../../x'), 'j1/a.jpg', 'AA==')).rejects.toThrow();
+  await expect(files.removeOperation('..')).rejects.toThrow();
+});
+
+it('publishes a journal only where none is, by renaming it into place', async () => {
+  await files.publishJournal('{"one":1}');
+  expect(await files.readJournal()).toBe('{"one":1}');
+  expect(mockDisk.has('file:///app/Documents/vita-restore/journal.next')).toBe(false);
+  await expect(files.publishJournal('{"two":2}')).rejects.toThrow();
+  expect(await files.readJournal()).toBe('{"one":1}');
+  await files.removeJournal();
+  expect(await files.readJournal()).toBeNull();
+});
+
+it('deletes only backups it wrote itself', async () => {
+  const made = await createBackup(files, '1.0.0');
+  mockDisk.set('file:///app/Library/Caches/other.vitabackup', Uint8Array.from([1]));
+  await files.discardBackup('file:///app/Library/Caches/other.vitabackup');
+  expect(mockDisk.has('file:///app/Library/Caches/other.vitabackup')).toBe(true);
+  await files.clearOutgoing();
+  expect(mockDisk.has(made.uri)).toBe(false);
+  expect(mockDisk.has('file:///app/Library/Caches/other.vitabackup')).toBe(true);
+});
+
+it('stops reading a file with a line longer than any of VITA’s', async () => {
+  mockDisk.set('file:///app/tmp/huge', Uint8Array.from(Buffer.from(`${'x'.repeat(MAX_LINE_CHARS + 2)}`)));
+  const reader = await files.openBackup('file:///app/tmp/huge');
+  await expect(reader.next()).rejects.toThrow(/larger than VITA can check/);
+}, 30_000);
