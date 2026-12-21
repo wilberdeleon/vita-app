@@ -25,7 +25,9 @@ As with any request, these services see the phone's network address. Nothing els
 
 ## What can go wrong
 
-**Nothing can be exported or restored.** Deleting the app deletes everything.
+**A backup is only as safe as where it is kept.** Settings › Backup & Restore makes one file with every record and progress photo. It is **not encrypted**: anyone with it can read it, and VITA says so before making it. VITA sends it nowhere itself; the person chooses where, through the share sheet, and VITA then deletes its own copy. Without a backup, deleting the app deletes everything.
+
+**During a restore**, VITA briefly keeps the records being replaced in a journal file and the replaced photos in a folder of its own, and deletes both once the restore is verified. If the app closes first, they are used to put everything back at the next launch.
 
 **A new phone loses almost everything.** AsyncStorage keeps itself out of iOS backups by default, and VITA has not changed that. Photo files are in a folder that is normally backed up. After a restore, expect photo files with no record of them, and no weight, food, water, peptide or Journey history. This comes from reading the library's source and has not been tested on a device.
 
@@ -58,4 +60,4 @@ Not yet checked: whether a photo chosen from the library keeps its location data
 
 ## If a founder's phone holds real records
 
-Do not delete or reset Expo Go, sign out of it, clear its storage, or test failures on it. There is no supported way to copy those records off the phone yet. Export comes first in Phase 2 for this reason.
+Do not delete or reset Expo Go, sign out of it, clear its storage, or test failures on it. Creating a backup only reads, so it is safe to do on that phone. Restoring replaces everything; only do it there with a backup of those same records that has been saved and checked.

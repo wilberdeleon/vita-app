@@ -130,6 +130,18 @@ For Phase 2:
 - While the app stays open past midnight, new food and water go to the new day, but the screen shows the old one until the app is reopened.
 - Journeys cannot be deleted. `saveJourneys` keeps any stored Journey missing from its list, so deletion needs its own operation.
 
+### Backup and restore
+
+`src/lib/backup`, used by Settings › Backup & Restore.
+
+- **The file** (`format.ts`) is one line of JSON per item: a header with a format version, every stored `vita:v1:` value except `cache:*` exactly as stored, every image in `journey-photos` as base64, and a closing line with counts. Each line has a SHA-256, and the closing line seals them all. It is plain ASCII. A newer version is refused with a message to update VITA.
+- **Restoring replaces everything and never merges.** First the whole file is checked and its images written to a staging folder and verified; a bad file changes nothing. Then a journal file records what is there now, the images and values are swapped, and the result is compared with the backup. On any failure the journal puts everything back, and that is verified too.
+- **A restore stopped by the app closing is undone at the next launch.** `RootLayout` runs `recoverInterruptedRestore` before any provider mounts. It never guesses: a journal it cannot read leaves every file alone.
+- While a backup is made or restored, `withEverythingPaused` waits for changes already under way and refuses new ones. Afterwards `forgetSession` clears what VITA remembered about half-finished changes, and `reloadEverything` mounts every provider again.
+- `files.ts` is the only code that touches the phone's files. Tests use an in-memory stand-in (`src/__tests__/backupHarness.ts`) and a stand-in for `expo-file-system` (`lib/backup/__tests__/deviceFiles.test.ts`).
+
+A new kind of stored data under `vita:v1:` is included automatically. A file stored anywhere other than `journey-photos` is not: add it to `files.ts` and the format.
+
 ## Rules worth knowing
 
 **Dates.** A day is the local calendar day as `YYYY-MM-DD`, never from a UTC string. Food, water and administrations are filed under the day they belong to, even after midnight. Weigh-ins and photos store an instant, and their day is worked out when shown.

@@ -4,6 +4,10 @@ What changed for the people using VITA, and what developers must know. Newest fi
 
 ## Unreleased: version 1.0, Phase 1 (December 2026)
 
+**Added**
+
+- **Backup & Restore** in Settings. One file with everything you have recorded, photos included, that you can keep anywhere and restore on any iPhone. Restoring checks the whole file first, shows what it holds, asks, and puts everything back if anything goes wrong.
+
 **Fixed**
 
 - **Records could be silently erased.** If saved data failed to load or was damaged, the next entry replaced all of it and VITA said it had saved. Fixed for weight, Journeys, photos, food, saved foods, favorites, water and peptides.
