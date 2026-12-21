@@ -39,7 +39,7 @@ import {
   useState,
   type PropsWithChildren,
 } from 'react';
-import { RefusedError, SaveFailedError, createSafeList, failureMessage } from '../../daily/safeList';
+import { RefusedError, SaveFailedError, createSafeList, failureMessage, rememberForSession } from '../../daily/safeList';
 import { RecordConflictError } from '../../daily/storage';
 import { isRecord } from '../../daily/guards';
 import { JOURNEY_RECORDS } from '../data/keys';
@@ -95,7 +95,8 @@ function stillThere(photos: readonly ProgressPhoto[], id: string): ProgressPhoto
  * by the place they are in. Shared by the whole app, so mounting the provider
  * again does not forget a private image.
  */
-const leftoverFiles = new WeakMap<PhotoFileStore, Set<string>>();
+let leftoverFiles = new WeakMap<PhotoFileStore, Set<string>>();
+rememberForSession(() => (leftoverFiles = new WeakMap()));
 function leftoversIn(files: PhotoFileStore): Set<string> {
   const known = leftoverFiles.get(files) ?? new Set<string>();
   leftoverFiles.set(files, known);

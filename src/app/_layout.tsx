@@ -1,7 +1,10 @@
 import { Stack } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Alert } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { ToastProvider } from '../components/ui';
 import { AuthProvider } from '../features/auth/AuthProvider';
+import { deviceBackupFiles, recoverInterruptedRestore, useDataGeneration } from '../lib/backup';
 import { JourneyProvider, PhotosProvider, WeightProvider } from '../lib/journey';
 import { NutritionProvider } from '../lib/nutrition';
 import { PeptideProvider } from '../lib/peptides';
@@ -31,9 +34,36 @@ function RootStack() {
  * They are siblings, not nested for any reason: neither domain reads the
  * other, and ordering them here implies a dependency that does not exist.
  */
+/**
+ * A restore that never finished is undone before anything reads a record,
+ * and the person is told. Nothing renders until that is settled.
+ */
+function useInterruptedRestore(): boolean {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    void recoverInterruptedRestore(deviceBackupFiles)
+      .catch(() => 'unknown' as const)
+      .then((outcome) => {
+        setSettled(true);
+        if (outcome === 'unchanged') {
+          Alert.alert('A restore did not finish', 'Your records have been put back as they were before it started.');
+        } else if (outcome === 'unknown') {
+          Alert.alert(
+            "A restore couldn't be finished or undone",
+            "VITA will try again the next time it opens. Please don't delete VITA in the meantime.",
+          );
+        }
+      });
+  }, []);
+  return settled;
+}
+
 export default function RootLayout() {
+  // After a restore every provider mounts again, so nothing shows the old records.
+  const generation = useDataGeneration();
+  if (!useInterruptedRestore()) return null;
   return (
-    <ThemeProvider>
+    <ThemeProvider key={generation}>
       <NutritionProvider>
         <WaterProvider>
           <PeptideProvider>

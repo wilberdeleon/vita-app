@@ -48,7 +48,7 @@
 import { toLogDate, type LogDate } from '../../daily';
 import type { DayProblemListener } from '../../daily/dayStore';
 import { isRecord } from '../../daily/guards';
-import { RefusedError, createSafeList, exclusive, undoAndThrow, type SafeList } from '../../daily/safeList';
+import { RefusedError, createSafeList, exclusive, rememberForSession, undoAndThrow, type SafeList } from '../../daily/safeList';
 import { RecordConflictError, sameRecord, type HeldListener } from '../../daily/storage';
 import { PEPTIDE_HISTORY } from '../data/keys';
 import type { PeptideRepository } from '../data/PeptideRepository';
@@ -106,6 +106,12 @@ const halfMoved = new Map<string, readonly PeptideLogEntry[]>();
  * storage says whether the dose is there.
  */
 const triedDays = new Map<string, Set<LogDate>>();
+
+rememberForSession(() => {
+  unfinishedDays.clear();
+  halfMoved.clear();
+  triedDays.clear();
+});
 
 const dayOfRoutine = (setupId: string, day: LogDate) => `${setupId} ${day}`;
 /** Remembers a dose whose change has begun. */

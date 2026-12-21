@@ -20,9 +20,15 @@
 import { RecordConflictError, type HeldListener } from './storage';
 
 const queues = new Map<string, Promise<unknown>>();
+let paused = false;
+const PAUSED = 'VITA is restoring a backup. Nothing was changed; try again in a moment.';
 
-/** Runs `task` when every earlier task on the same `records` has finished, failed ones included. */
+/**
+ * Runs `task` when every earlier task on the same `records` has finished,
+ * failed ones included. Refused while everything is paused for a restore.
+ */
 export function exclusive<R>(records: string, task: () => Promise<R>): Promise<R> {
+  if (paused) return Promise.reject(new RefusedError(PAUSED));
   const run = (queues.get(records) ?? Promise.resolve()).then(task);
   const settled = run.then(
     () => undefined,
@@ -33,6 +39,34 @@ export function exclusive<R>(records: string, task: () => Promise<R>): Promise<R
     if (queues.get(records) === settled) queues.delete(records);
   });
   return run;
+}
+
+/**
+ * Runs `task` once every change already under way has finished, refusing new
+ * ones until it is done. For replacing everything at once: a restore.
+ */
+export async function withEverythingPaused<R>(task: () => Promise<R>): Promise<R> {
+  if (paused) throw new RefusedError(PAUSED);
+  paused = true;
+  try {
+    await Promise.all(queues.values());
+    return await task();
+  } finally {
+    paused = false;
+  }
+}
+
+const forgetters: (() => void)[] = [];
+/**
+ * Registers memory that outlives a provider but describes the records on this
+ * device, such as a change that stopped halfway. It must go when every record
+ * is replaced at once.
+ */
+export function rememberForSession(forget: () => void) {
+  forgetters.push(forget);
+}
+export function forgetSession() {
+  forgetters.forEach((forget) => forget());
 }
 
 /** A change that was turned down before anything was written. The message is for the person. */

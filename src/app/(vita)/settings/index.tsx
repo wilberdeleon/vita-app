@@ -180,6 +180,22 @@ export default function Settings() {
         * the destination's full identity. "Calculators and reference" would
         * be advertising a Reference section that arrives in slice 4.5.
         */}
+      {/* Records belong to the person who made them: they can take them anywhere, and bring them back. */}
+      <View style={styles.group}>
+        <SectionHeader title="Your Data" />
+        <View style={styles.rows}>
+          <ListRow
+            variant="flat"
+            icon="archive-outline"
+            title="Backup & Restore"
+            subtitle="Save everything to a file, or bring it back"
+            chevron
+            accessibilityHint="Opens backup and restore"
+            onPress={() => router.push('/settings/backup')}
+          />
+        </View>
+      </View>
+
       <View style={styles.group}>
         <SectionHeader title="Tools" />
         <View style={styles.rows}>

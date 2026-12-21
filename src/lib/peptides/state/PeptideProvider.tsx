@@ -32,7 +32,7 @@ import {
 } from 'react';
 import { todayLogDate, useDayRollover, type LogDate } from '../../daily';
 import { newId } from '../../daily/ids';
-import { RefusedError, SOME_HELD, createSafeList, failureMessage } from '../../daily/safeList';
+import { RefusedError, SOME_HELD, createSafeList, failureMessage, rememberForSession } from '../../daily/safeList';
 import { PEPTIDE_CATALOG, findCatalogDefinition } from '../data/catalog';
 import { asyncStoragePeptideRepository } from '../data/asyncStorageRepository';
 import { PeptideKeys } from '../data/keys';
@@ -244,6 +244,7 @@ type Props = PropsWithChildren<{
  * Shared by the whole app, so mounting the provider again does not forget it.
  */
 let unplaced: PeptideDefinition | null = null;
+rememberForSession(() => (unplaced = null));
 
 export function PeptideProvider({ children, repository = asyncStoragePeptideRepository }: Props) {
   const [state, dispatch] = useReducer(reducer, {

@@ -62,6 +62,9 @@ export {
   createSafeList,
   exclusive,
   failureMessage,
+  forgetSession,
+  rememberForSession,
+  withEverythingPaused,
   undoAndThrow,
   type SafeList,
 } from './safeList';

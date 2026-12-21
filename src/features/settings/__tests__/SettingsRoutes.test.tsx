@@ -209,7 +209,7 @@ describe('every visible row is real', () => {
       .map((row) => row.title)
       .filter((title) => title !== 'Identity Prototype');
 
-    expect(shipped).toEqual(['Units', 'Nutrition Goals', 'Tools & Reference', 'Version']);
+    expect(shipped).toEqual(['Units', 'Nutrition Goals', 'Backup & Restore', 'Tools & Reference', 'Version']);
   });
 
   it('offers Appearance as its control rather than as a row that does nothing', async () => {

@@ -35,7 +35,7 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { todayLogDate, type LogDate } from '../../daily/dates';
-import { RefusedError, createSafeList, exclusive, failureMessage, undoAndThrow } from '../../daily/safeList';
+import { RefusedError, createSafeList, exclusive, failureMessage, rememberForSession, undoAndThrow } from '../../daily/safeList';
 import { asyncStorageJourneyRepository } from '../data/asyncStorageJourneyRepository';
 import type { JourneyRepository } from '../data/JourneyRepository';
 import { JOURNEY_RECORDS } from '../data/keys';
@@ -101,6 +101,7 @@ type Props = PropsWithChildren<{
  * be mounted again while one is still on disk.
  */
 const stranded = new Map<string, string>();
+rememberForSession(() => stranded.clear());
 
 export function JourneyProvider({ children, repository = asyncStorageJourneyRepository, today = todayLogDate }: Props) {
   const weight = useWeight();
