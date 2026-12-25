@@ -7,7 +7,7 @@ What changed for the people using VITA, and what developers must know. Newest fi
 **Added**
 
 - **Backup & Restore** in Settings. One file with everything you have recorded, photos included, that you can keep anywhere and restore on any iPhone. Restoring checks the whole file first, shows what it holds, asks, and puts everything back if anything goes wrong.
-- If a restore can be neither finished nor undone, VITA shows a recovery screen and records nothing until it is settled, so nothing you add can be lost. Backups now also check every key and photo name (format version 2; version 1 test backups are refused, so make a new one).
+- If a restore can be neither completely finished nor undone, VITA keeps everything, shows a recovery screen and records nothing until it is settled, so nothing you add can be lost. Backups now also check every key and photo name (format version 2; version 1 test backups are refused, so make a new one).
 
 **Fixed**
 
