@@ -68,6 +68,7 @@ export const memoryPhotoFileStore: PhotoFileStore = {
     photoFiles.removed.push(file);
     photoFiles.owned.delete(file);
   },
+  exists: async (file) => photoFiles.owned.has(file),
   uriFor(file) {
     return `file:///documents/journey-photos/${file}`;
   },

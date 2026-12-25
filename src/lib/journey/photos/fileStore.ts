@@ -21,6 +21,8 @@ export interface PhotoFileStore {
   copyIn(sourceUri: string, file: string): Promise<void>;
   /** Deletes an owned file, and rejects if it is still there afterwards. Refuses anything outside the photo folder. */
   remove(file: string): Promise<void>;
+  /** Whether an owned file is there. */
+  exists(file: string): Promise<boolean>;
   /** The URI to render an owned file. */
   uriFor(file: string): string;
 }
@@ -49,6 +51,11 @@ export const documentPhotoFileStore: PhotoFileStore = {
       if (target.exists) target.delete();
       if (new File(Paths.document, ROOT, file).exists) throw new Error('The photo file is still there.');
     }),
+
+  async exists(file) {
+    assertOwned(file);
+    return new File(Paths.document, ROOT, file).exists;
+  },
 
   uriFor(file) {
     return new File(Paths.document, ROOT, file).uri;

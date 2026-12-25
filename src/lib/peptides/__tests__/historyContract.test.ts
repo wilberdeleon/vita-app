@@ -8,7 +8,9 @@
  *  2. "Nothing was changed" is true;
  *  3. a routine's day never gains a second dose from answering it;
  *  4. no dose gains a second copy, except from its own move when that move
- *     says it did not finish.
+ *     says it did not finish;
+ *  5. after the app closes and opens, no dose is on two days, and no dose is
+ *     gone or changed that was there before it closed.
  *
  * Seeds are fixed, so a failure names the sequence that caused it.
  */
@@ -19,7 +21,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { shiftLogDate, todayLogDate } from '../../daily';
-import { failureMessage } from '../../daily/safeList';
+import { failureMessage, forgetSession } from '../../daily/safeList';
 import { asyncStoragePeptideRepository as repository } from '../data/asyncStorageRepository';
 import type { RoutineDayStatus } from '../model/routine';
 import { createPeptideSetup } from '../model/setups';
@@ -80,12 +82,16 @@ function breakWrites(from: number, to: number, lands: boolean) {
 }
 
 /** `only` draws from fewer actions, so that ones which matter together meet often. */
-type Options = { moves: boolean; failures: boolean; only?: readonly string[] };
+type Options = { moves: boolean; failures: boolean; closes?: boolean; only?: readonly string[] };
+
+/** How often opening the app changed something, so the sequences are known to need it. */
+let putRight = 0;
 
 async function play(seed: number, options: Options) {
   // The mock remembers every call it was given.
   for (const method of ['getItem', 'setItem', 'removeItem', 'getAllKeys', 'clear'] as const) (AsyncStorage[method] as jest.Mock).mockClear();
   await AsyncStorage.clear();
+  forgetSession();
   const pick = randomFrom(seed);
   const setups = [0, 1].map(() => createPeptideSetup('catalog:semaglutide', { schedule: { kind: 'daily' } }, new Date(), 'active'));
   const open = async () => {
@@ -100,6 +106,29 @@ async function play(seed: number, options: Options) {
 
   for (let step = 0; step < 14; step += 1) {
     const which = pick(2);
+    if (options.closes && pick(4) === 0) {
+      const closed = await onDisk();
+      forgetSession();
+      screens[0] = await open();
+      screens[1] = await open();
+      const opened = await onDisk();
+      trail.push('the app closes and opens');
+      const story = () => `seed ${seed}\n${trail.join('\n')}\nbefore ${closed.text}\nafter ${opened.text}`;
+      const texts = closed.logs.map(textOf);
+      if (!opened.logs.every((log) => texts.includes(textOf(log)))) throw new Error(`Invented or changed a dose.\n${story()}`);
+      if (closed.logs.some((log) => !opened.logs.some((now) => now.id === log.id))) throw new Error(`Lost a dose.\n${story()}`);
+      // Only an answer with no dose behind it may give way, to the Taken that was replacing it.
+      const mayGiveWay = (one: RoutineDayStatus) => one.state === 'skipped' || !closed.logs.some((log) => log.id === one.linkedLogId);
+      const kept = (one: RoutineDayStatus) =>
+        opened.answers.some(
+          (now) => textOf(now) === textOf(one) || (now.setupId === one.setupId && now.logDate === one.logDate && now.state === 'taken' && mayGiveWay(one)),
+        );
+      if (!closed.answers.every(kept)) {
+        throw new Error(`Lost an answer.\n${story()}`);
+      }
+      if (closed.text !== opened.text) putRight += 1;
+      continue;
+    }
     if (pick(7) === 0) {
       screens[which] = await open();
       trail.push(`screen ${which} reopens`);
@@ -196,7 +225,11 @@ it.each([
   ['answering and editing, with failing writes', { moves: false, failures: true }],
   ['everything', { moves: true, failures: false }],
   ['everything, with failing writes', { moves: true, failures: true }],
+  ['answering, with failing writes and the app closing', { moves: false, failures: true, closes: true }],
+  ['everything, with failing writes and the app closing', { moves: true, failures: true, closes: true }],
   ['deleting, undoing and moving, with failing writes', { moves: true, failures: true, only: ['move', 'delete', 'undo delete'] }],
 ] as [string, Options][])('%s: holds over generated sequences', async (_name, options) => {
+  putRight = 0;
   for (let seed = 1; seed <= 1000; seed += 1) await play(seed, options);
+  if (options.closes) expect(putRight).toBeGreaterThan(20);
 });

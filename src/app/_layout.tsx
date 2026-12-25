@@ -6,6 +6,7 @@ import { ToastProvider } from '../components/ui';
 import { AuthProvider } from '../features/auth/AuthProvider';
 import { RestoreRecovery } from '../features/settings/RestoreRecovery';
 import { deviceBackupFiles, recoverInterruptedRestore, useDataGeneration, useRestoreUnresolved } from '../lib/backup';
+import { onSettled } from '../lib/daily/unfinished';
 import { JourneyProvider, PhotosProvider, WeightProvider } from '../lib/journey';
 import { NutritionProvider } from '../lib/nutrition';
 import { PeptideProvider } from '../lib/peptides';
@@ -62,6 +63,8 @@ export default function RootLayout() {
   // After a restore every provider mounts again, so nothing shows the old records.
   const generation = useDataGeneration();
   const unresolved = useRestoreUnresolved();
+  // A change the app closed in the middle of is put right as its records load; say so.
+  useEffect(() => onSettled((message) => Alert.alert("An earlier change didn't finish", message)), []);
   if (!useInterruptedRestore()) return null;
   // A restore's journal can still replace the records: nothing that writes them is mounted.
   if (unresolved) {

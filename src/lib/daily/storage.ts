@@ -70,6 +70,15 @@ export function removeKey(key: string): Promise<void> {
   return guardWrite(() => AsyncStorage.removeItem(key));
 }
 
+/** Keeps a value exactly as it is under another name. The first is deleted only once the second is stored. */
+export function setAside(key: string, under: string): Promise<void> {
+  return guardWrite(async () => {
+    const text = await AsyncStorage.getItem(key);
+    if (text !== null) await AsyncStorage.setItem(under, text);
+    await AsyncStorage.removeItem(key);
+  });
+}
+
 export async function allKeys(): Promise<readonly string[]> {
   return AsyncStorage.getAllKeys();
 }
@@ -104,6 +113,26 @@ export function sameRecord(a: unknown, b: unknown): boolean {
   return a === b;
 }
 
+/**
+ * What each record read from storage looked like there, fields VITA does not
+ * know included. Kept by object, so a record put back after it was removed,
+ * or written again on another day, does not lose them.
+ */
+const originals = new WeakMap<object, unknown>();
+/** `record` as it was stored, or itself if it never was. */
+export const asStored = (record: object): unknown => originals.get(record) ?? record;
+/** Reads one record kept outside its own list, such as in an unfinished change's note. */
+export function parseStored<T extends object>(parse: (value: unknown) => T | null, raw: unknown): T | null {
+  const record = parse(raw);
+  if (record) originals.set(record, raw);
+  return record;
+}
+/** Marks `next` as an edit of `before`, so it keeps what VITA did not understand in it wherever it is written. */
+export function editOf<T extends object>(before: T, next: T): T {
+  if (originals.has(before)) originals.set(next, carryForward(originals.get(before), before, next));
+  return next;
+}
+
 const idIn = (value: unknown, field: string) => (isRecord(value) ? value[field] : undefined);
 
 function sortStored<T>(stored: readonly unknown[], rules: RecordRules<T>): OpenedList<T> {
@@ -117,7 +146,10 @@ function sortStored<T>(stored: readonly unknown[], rules: RecordRules<T>): Opene
     // An exact copy holds nothing new.
     if (first && same(first.raw, raw)) continue;
     if (record === null || first) held.push(raw);
-    else usable.push({ id, raw, record });
+    else {
+      usable.push({ id, raw, record });
+      if (isRecord(record)) originals.set(record, raw);
+    }
   }
 
   const hold = (unwanted: (item: Stored<T>) => boolean) => {
@@ -202,9 +234,9 @@ export async function saveRecords<T>(key: string, records: readonly T[], rules: 
   }
   const next = records.map((record) => {
     const was = usable.find((item) => item.id === idIn(record, field));
-    if (!was) return record;
-    const raw = rules.strip && isRecord(was.raw) ? rules.strip(was.raw) : was.raw;
-    return carryForward(raw, was.record, record);
+    const strip = (raw: unknown) => (rules.strip && isRecord(raw) ? rules.strip(raw) : raw);
+    if (!was) return isRecord(record) ? strip(asStored(record)) : record;
+    return carryForward(strip(was.raw), was.record, record);
   });
   const all = [...next, ...held];
   if (all.length === 0) await removeKey(key);

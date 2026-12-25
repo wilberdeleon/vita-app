@@ -143,6 +143,7 @@ export function summarize(values: ReadonlyMap<string, string>, photoFiles: reado
     else if (key.startsWith(ns('peptides:log:'))) count('administrations');
     else if (key === ns('peptides:setups')) count('routines');
     else if (key === ns('peptides:customdefs')) count('customPeptides');
+    else if (key.startsWith(ns('unfinished'))) continue; // Notes about changes, not records.
     else if (key === ns('targets') || key === ns('water:goal')) summary.goals += 1;
     else summary.settings += 1;
   }

@@ -17,7 +17,8 @@ const METRICS = { frame: { x: 0, y: 0, width: 402, height: 874 }, insets: { top:
 export const copiedPhotos = new Set<string>();
 /** While true, no image file can be deleted. */
 export const photoFiles = { removalFails: false };
-const files = {
+export const photoFileStore = {
+  exists: async (file: string) => copiedPhotos.has(file),
   copyIn: async (_source: string, file: string) => void copiedPhotos.add(file),
   remove: async (file: string) => {
     if (photoFiles.removalFails) throw new Error('file is locked');
@@ -62,7 +63,7 @@ export async function launch(screen?: ReactElement) {
               <PeptideProvider>
                 <WeightProvider>
                   <JourneyProvider>
-                    <PhotosProvider files={files}>
+                    <PhotosProvider files={photoFileStore}>
                       <ToastProvider>
                         <Probe />
                         {screen}

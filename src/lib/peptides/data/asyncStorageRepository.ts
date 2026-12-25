@@ -43,7 +43,7 @@ import { PEPTIDE_DOMAIN, PeptideKeys, ROUTINE_STATUS_DOMAIN } from './keys';
  * nowhere else, which is what keeps a hand-edited store from relabelling a
  * research compound as approved.
  */
-function parseCustomDefinition(value: unknown): PeptideDefinition | null {
+export function parseCustomDefinition(value: unknown): PeptideDefinition | null {
   if (!isRecord(value)) return null;
   if (!isNonEmptyString(value.id) || !isNonEmptyString(value.name)) return null;
   if (value.classification !== 'custom') return null;

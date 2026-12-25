@@ -71,6 +71,7 @@ function folder() {
       log.removed.push(file);
       owned.delete(file);
     },
+    exists: async (file) => owned.has(file),
     uriFor: (file) => `file:///doc/journey-photos/${file}`,
   };
   return { files, owned, log, failCopyNext: () => (failCopy = true) };

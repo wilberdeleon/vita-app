@@ -93,6 +93,8 @@ export type WeightContextValue = WeightState & {
   putFirstEntry: (entry: WeightEntry, replaces: ReadonlySet<string>) => Promise<void>;
   /** Takes it back again when the Journey could not be stored. */
   dropFirstEntry: (id: string) => Promise<void>;
+  /** Reads one stored weigh-in, for a task that already holds `JOURNEY_RECORDS`. */
+  findStoredEntry: (id: string) => Promise<WeightEntry | null>;
 };
 
 /** Reads one stored Journey. Called while `JOURNEY_RECORDS` is held. */
@@ -263,6 +265,11 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
     [changeFirst],
   );
 
+  const findStoredEntry = useCallback(
+    async (id: string) => (await repository.getEntries()).find((entry) => entry.id === id) ?? null,
+    [repository],
+  );
+
   const setUnit = useCallback(
     async (unit: WeightUnit) => {
       const next: WeightPreferences = { unit };
@@ -298,6 +305,7 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
       setJourneyLookup,
       putFirstEntry,
       dropFirstEntry,
+      findStoredEntry,
     }),
     [
       status,
@@ -316,6 +324,7 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
       setJourneyLookup,
       putFirstEntry,
       dropFirstEntry,
+      findStoredEntry,
     ],
   );
 
