@@ -4,7 +4,6 @@ export {
   checkBackup,
   createBackup,
   discardCheckedBackup,
-  keepRecordsAsTheyAre,
   recoverInterruptedRestore,
   restoreBackup,
   summarize,

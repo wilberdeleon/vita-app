@@ -35,7 +35,7 @@ import { RestoreRecovery } from '../features/settings/RestoreRecovery';
 import { isRestoreUnresolved } from '../lib/daily/writeGate';
 import { WaterProvider } from '../lib/water';
 import Settings from '../app/(vita)/settings/index';
-import { createBackup, recoverInterruptedRestore } from '../lib/backup';
+import { createBackup } from '../lib/backup';
 import { deviceBackupFiles, discardPickedBackup, pickBackupFile, shareBackup } from '../lib/backup/files';
 import { reloadEverything } from '../lib/backup/reload';
 import { todayLogDate } from '../lib/daily';
@@ -232,19 +232,24 @@ describe('when a restore cannot be finished or undone', () => {
     expect(await stored()).toEqual(before);
   });
 
-  it('can be left as it is, if the person chooses, after a warning, touching no record', async () => {
-    const { repair } = await unresolvedRestore();
-    repair();
-    const now = await stored();
-    await quit();
-    const { tree } = await launch(<RestoreRecovery files={files} />);
-    await press(tree, 'Keep Everything as It Is');
-    expect(alert.mock.calls[alert.mock.calls.length - 1][1]).toMatch(/can’t be undone/);
+  it('says so when Try Again finds the restore had finished and only its journal was left', async () => {
+    const made = await createBackup(files, '1.0.0');
+    const inBackup = await stored();
+    await put('vita:v1:journey:weight', [{ id: 'since', loggedAt: new Date().toISOString(), weightKg: 79, enteredUnit: 'kg' }]);
+    (pickBackupFile as jest.Mock).mockResolvedValue(made.uri);
+    const { tree } = await launch(<BackupAndRestore />);
+    await press(tree, 'Restore from a Backup');
+    await press(tree, 'Replace everything with this backup');
+    files.fail('removeJournal');
+    await answer(alert, 'Replace');
     expect(isRestoreUnresolved()).toBe(true);
-    await answer(alert, 'Keep as It Is');
+    files.fail('removeJournal', 1, 0);
+    await quit();
+
+    const recovery = await launch(<RestoreRecovery files={files} />);
+    await press(recovery.tree, 'Try Again');
+    expect(alert.mock.calls[alert.mock.calls.length - 1][0]).toBe('Backup restored');
     expect(isRestoreUnresolved()).toBe(false);
-    expect(files.journal).toBeNull();
-    expect(await stored()).toEqual(now);
-    expect(await recoverInterruptedRestore(files)).toBeNull();
+    expect(await stored()).toEqual(inBackup);
   });
 });

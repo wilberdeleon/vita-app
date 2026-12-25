@@ -49,6 +49,9 @@ function useInterruptedRestore(): boolean {
         setSettled(true);
         if (outcome === 'unchanged') {
           Alert.alert('A restore did not finish', 'Your records have been put back as they were before it started.');
+        } else if (outcome === 'restored') {
+          // Its journal was still there, so the person was never told it finished.
+          Alert.alert('Backup restored', 'VITA now holds exactly what the backup holds.');
         }
       });
   }, []);

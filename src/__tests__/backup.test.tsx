@@ -26,6 +26,7 @@ import { shiftLogDate, todayLogDate } from '../lib/daily';
 import { createWaterEntry } from '../lib/water';
 import { RefusedError } from '../lib/daily';
 import { breakMultiSet, image, memoryFiles, resetRestoreState, restoreLeftovers, type MemoryFiles } from './backupHarness';
+import { isRestoreUnresolved } from '../lib/daily/writeGate';
 import { launch, put, quit, settle } from './safetyHarness';
 
 const TODAY = todayLogDate();
@@ -397,19 +398,17 @@ describe('a restore that fails partway', () => {
     expect(restoreLeftovers(files)).toEqual([]);
   });
 
-  it('stays restored when only tidying up afterwards fails, and is tidied at the next launch', async () => {
+  it('is unresolved while its journal cannot be deleted, and the next launch finishes it', async () => {
     const { files, backup } = await ready();
     files.fail('removeJournal', 1, 1);
-    expect(await restoreBackup(files, backup)).toBe('restored');
+    expect(await restoreBackup(files, backup)).toBe('unresolved');
     const restored = await everything(files);
     expect(files.journal).not.toBeNull();
-    // Changes are allowed: the restore is final.
-    await put('vita:v1:water:goal', { amount: 3, unit: 'l' });
-    const after = await everything(files);
-    expect(after).not.toEqual(restored);
+    expect(isRestoreUnresolved()).toBe(true);
 
     expect(await recoverInterruptedRestore(files)).toBe('restored');
-    expect(await everything(files)).toEqual(after);
+    expect(await everything(files)).toEqual(restored);
+    expect(isRestoreUnresolved()).toBe(false);
     expect(files.journal).toBeNull();
     expect(restoreLeftovers(files)).toEqual([]);
   });

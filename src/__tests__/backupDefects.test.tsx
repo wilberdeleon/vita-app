@@ -14,7 +14,6 @@ import {
   createBackup,
   isInside,
   isPickedCopy,
-  keepRecordsAsTheyAre,
   previousFolder,
   recoverInterruptedRestore,
   restoreBackup,
@@ -139,7 +138,9 @@ describe('B2: a journal that is not what VITA wrote', () => {
     ['a restore id that is a path', (journal) => ({ ...journal, id: '../../Documents' })],
     ['a changed value under a kept checksum', (journal) => ({ ...journal, previous: [['vita:v1:journey:weight', '[]']] })],
     ['an extra field', (journal) => ({ ...journal, extra: true })],
-    ['a newer version', (journal) => ({ ...journal, v: 3 })],
+    ['a newer version', (journal) => ({ ...journal, v: 4 })],
+    ['an older version, from when changes were allowed beside a journal', (journal) => ({ ...journal, v: 2 })],
+    ['no result to compare with', (journal) => ({ ...journal, result: '' })],
     ['text that is cut short', (journal) => JSON.stringify(journal).slice(0, 40)],
   ];
 
@@ -154,16 +155,6 @@ describe('B2: a journal that is not what VITA wrote', () => {
     expect(await everything(files)).toEqual(before);
     expect(await AsyncStorage.getItem('other:app')).toBe('{"mine":true}');
     expect(isRestoreUnresolved()).toBe(true);
-  });
-
-  it('can be set aside by the person, without touching any record or photo', async () => {
-    const { files, before } = await ready();
-    files.journal = '{"phase":"applying","previous":[]}';
-    expect(await recoverInterruptedRestore(files)).toBe('untrusted');
-    expect(await keepRecordsAsTheyAre(files)).toBe(true);
-    expect(isRestoreUnresolved()).toBe(false);
-    expect(files.journal).toBeNull();
-    expect(await everything(files)).toEqual(before);
   });
 
   it('is checked as published before anything is replaced', async () => {

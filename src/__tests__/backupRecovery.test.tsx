@@ -2,7 +2,8 @@
  * Every boundary of a restore: the app closing, or one step failing, before
  * each file and storage call a restore makes, then again before each call the
  * undo makes. After every one, what is stored must be exactly what was there
- * before, or exactly the backup, and only the backup once it was marked final.
+ * before, or exactly the backup: the backup once it was marked final or had
+ * been swapped in completely, and what was there before otherwise.
  * Every value as text and every image by its bytes.
  */
 
@@ -29,10 +30,14 @@ async function everything(files: MemoryFiles) {
 const STORAGE = ['getAllKeys', 'multiGet', 'multiSet', 'multiRemove'] as const;
 
 /**
- * Calls `before(n)` ahead of every file and storage call, numbered from 1.
- * `before` may throw, which the call then does.
+ * Calls `before(n)` ahead of every file and storage call, numbered from 1, and
+ * `after(n)` once it has happened. Either may throw, which the call then does.
  */
-function instrument(files: MemoryFiles, before: (n: number) => Promise<void> | void) {
+function instrument(
+  files: MemoryFiles,
+  before: (n: number) => Promise<void> | void,
+  after: (n: number) => Promise<void> | void = () => undefined,
+) {
   let n = 0;
   const real = new Map<string, unknown>();
   const methods = new Map<string, unknown>();
@@ -41,8 +46,11 @@ function instrument(files: MemoryFiles, before: (n: number) => Promise<void> | v
     if (typeof original !== 'function' || ['fail'].includes(name)) continue;
     methods.set(name, original);
     (files as unknown as Record<string, unknown>)[name] = async (...args: unknown[]) => {
-      await before((n += 1));
-      return (original as (...a: unknown[]) => Promise<unknown>).apply(files, args);
+      const at = (n += 1);
+      await before(at);
+      const answer = await (original as (...a: unknown[]) => Promise<unknown>).apply(files, args);
+      await after(at);
+      return answer;
     };
   }
   for (const name of STORAGE) {
@@ -50,8 +58,11 @@ function instrument(files: MemoryFiles, before: (n: number) => Promise<void> | v
     const working = mock.getMockImplementation()!;
     real.set(name, working);
     mock.mockImplementation(async (...args: unknown[]) => {
-      await before((n += 1));
-      return working(...args);
+      const at = (n += 1);
+      await before(at);
+      const answer = await working(...args);
+      await after(at);
+      return answer;
     });
   }
   return {
@@ -63,7 +74,7 @@ function instrument(files: MemoryFiles, before: (n: number) => Promise<void> | v
   };
 }
 
-/** Everything that would survive the app closing at this moment. */
+/** Everything that would survive the app closing at this moment. Not while instrumented: its own calls would be counted, and fail. */
 async function capture(files: MemoryFiles) {
   const keys = await (AsyncStorage.getAllKeys as jest.Mock).getMockImplementation()!();
   const pairs = await (AsyncStorage.multiGet as jest.Mock).getMockImplementation()!(keys);
@@ -107,7 +118,12 @@ async function ready(withPhotos: boolean) {
   return { files, backup, fromBackup, before: await everything(files) };
 }
 
-const final = (files: MemoryFiles | Captured, id: string) => files.markers.has(id);
+/** Whether the restore had finished: marked final, or everything already as the backup has it. */
+function final(at: Captured, id: string, fromBackup: State): boolean {
+  const values = Object.fromEntries(at.storage.filter(([key]) => key.startsWith('vita:v1:')).sort());
+  const images = Object.fromEntries([...(at.folders.get('photos') ?? new Map())].sort());
+  return at.markers.has(id) || JSON.stringify({ values, images }) === JSON.stringify(fromBackup);
+}
 
 async function expectSettled(files: MemoryFiles, expected: State) {
   expect(await everything(files)).toEqual(expected);
@@ -134,17 +150,15 @@ describe.each([
     expect(total).toBeGreaterThan(20);
     for (let k = 1; k <= total + 1; k += 1) {
       const { files, backup, fromBackup, before } = await ready(withPhotos);
-      let at: Captured | null = null;
       // From the moment it closes, nothing more happens.
-      const probe = instrument(files, async (n) => {
-        if (n === k) at = await capture(files);
+      const probe = instrument(files, (n) => {
         if (n >= k) throw new Crash();
       });
-      const outcome = await restoreBackup(files, backup).catch(() => 'closed');
+      await restoreBackup(files, backup).catch(() => 'closed');
       probe.restore();
+      const at = await capture(files);
       // Past the last call it finished, tidied, and the app closed afterwards.
-      const wasFinal = at ? final(at, backup.id) : outcome === 'restored';
-      at ??= await capture(files);
+      const wasFinal = final(at, backup.id, fromBackup);
       await relaunch(files, at);
       await recoverInterruptedRestore(files);
       try {
@@ -155,13 +169,14 @@ describe.each([
     }
   });
 
-  it('says truthfully how it ended when any one call fails, and the next launch settles it', async () => {
+  it.each(['fails', 'happens but reports failure'])('says truthfully how it ended when any one call %s, and the next launch settles it', async (how) => {
     const total = await callsInRestore(withPhotos);
     for (let k = 1; k <= total; k += 1) {
       const { files, backup, fromBackup, before } = await ready(withPhotos);
-      const probe = instrument(files, (n) => {
+      const breaks = (n: number) => {
         if (n === k) throw new Error('failed');
-      });
+      };
+      const probe = how === 'fails' ? instrument(files, breaks) : instrument(files, () => undefined, breaks);
       const outcome = await restoreBackup(files, backup);
       probe.restore();
       const now = await everything(files);
@@ -169,7 +184,9 @@ describe.each([
         if (outcome === 'restored') expect(now).toEqual(fromBackup);
         if (outcome === 'unchanged') expect(now).toEqual(before);
         expect(isRestoreUnresolved()).toBe(outcome === 'unresolved');
-        const wasFinal = final(files, backup.id) || outcome === 'restored';
+        // Changes are never allowed beside a journal.
+        if (!isRestoreUnresolved()) expect(files.journal).toBeNull();
+        const wasFinal = outcome === 'restored' || (outcome !== 'unchanged' && final(await capture(files), backup.id, fromBackup));
         await relaunch(files, await capture(files));
         await recoverInterruptedRestore(files);
         await expectSettled(files, wasFinal ? fromBackup : before);
@@ -196,7 +213,7 @@ describe.each([
         try {
           if (outcome === 'restored') expect(await everything(files)).toEqual(fromBackup);
           if (outcome === 'unchanged') expect(await everything(files)).toEqual(before);
-          const wasFinal = final(files, backup.id) || outcome === 'restored';
+          const wasFinal = outcome === 'restored' || (outcome !== 'unchanged' && final(await capture(files), backup.id, fromBackup));
           await relaunch(files, await capture(files));
           await recoverInterruptedRestore(files);
           await expectSettled(files, wasFinal ? fromBackup : before);
@@ -210,29 +227,28 @@ describe.each([
 
   it('is settled exactly when the app closes again while the next launch is putting it back', async () => {
     const total = await callsInRestore(withPhotos);
+    let interruptions = 0;
     // Close partway through the restore, at each point, and then at each point of the undo.
     for (let k = 2; k <= total; k += 3) {
       const { files, backup, fromBackup, before } = await ready(withPhotos);
-      let at: Captured | null = null;
-      const probe = instrument(files, async (n) => {
-        if (n === k) at = await capture(files);
+      const probe = instrument(files, (n) => {
         if (n >= k) throw new Crash();
       });
       await restoreBackup(files, backup).catch(() => undefined);
       probe.restore();
-      const first = at ?? (await capture(files));
-      const wasFinal = final(first, backup.id);
+      const first = await capture(files);
+      const wasFinal = final(first, backup.id, fromBackup);
       for (let j = 1; ; j += 1) {
         await relaunch(files, first);
-        let second: Captured | null = null;
-        const again = instrument(files, async (n) => {
-          if (n === j) second = await capture(files);
+        const again = instrument(files, (n) => {
           if (n >= j) throw new Crash();
         });
         await recoverInterruptedRestore(files).catch(() => undefined);
+        const calls = again.count();
         again.restore();
-        if (!second) break;
-        await relaunch(files, second);
+        if (calls < j) break;
+        interruptions += 1;
+        await relaunch(files, await capture(files));
         await recoverInterruptedRestore(files);
         try {
           await expectSettled(files, wasFinal ? fromBackup : before);
@@ -241,5 +257,6 @@ describe.each([
         }
       }
     }
+    expect(interruptions).toBeGreaterThan(60);
   });
 });

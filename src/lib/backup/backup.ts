@@ -21,17 +21,24 @@
  * 3. **Swap**: current images aside into this restore's own folder, staged
  *    images in, stored values replaced.
  * 4. **Verify** the result against the backup, value by value and image by image.
- * 5. **Mark it final** with a marker naming this restore and its journal.
- *    Only now is it a restore that happened; the journal and set-aside images
- *    are then deleted, and if deleting fails that is only tidying, never undone.
+ * 5. **Mark it final** with a marker naming this restore and its journal,
+ *    then delete the journal. Only once the journal is seen to be gone does
+ *    VITA say it is restored, and accept changes again.
  *
- * If 2–5 fails, the journal puts every value and image back, and both are
- * verified against it. While a journal without its marker remains, the
- * restore is **unresolved**: the journal can still replace what is stored, so
+ * If 2–4 fails, or the marker cannot be written, the journal puts every value
+ * and image back, and both are verified against it.
+ *
+ * **While any journal remains, final or not, the restore is unresolved**:
  * every write stays refused (`writeGate.ts`) and the app shows only the
- * recovery screen until it is settled, by trying again or at the next launch.
+ * recovery screen, until trying again or the next launch settles it. So
+ * nothing recorded after a restore can ever be behind a journal that could
+ * roll back over it.
  *
- * A journal VITA cannot fully check is never used to change anything.
+ * Whether a restore finished does not rest on the marker alone. The journal
+ * also names the result it was meant to have, so a finished restore whose
+ * marker is lost or damaged is still recognised. A journal VITA cannot fully
+ * check, or a damaged marker beside records that are not that result, changes
+ * nothing, and everything is kept.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -330,7 +337,7 @@ export async function discardCheckedBackup(files: BackupFiles, backup: Pick<Chec
 /* ── the journal ───────────────────────────────────────────────────────── */
 
 const JOURNAL_FORMAT = 'vita-restore-journal';
-const JOURNAL_VERSION = 2;
+const JOURNAL_VERSION = 3;
 
 type Journal = {
   format: typeof JOURNAL_FORMAT;
@@ -344,6 +351,8 @@ type Journal = {
   previousPhotos: [string, string][];
   /** Every backed-up stored value there was, as stored. */
   previous: [string, string][];
+  /** What the phone holds once this restore is finished (see `contentHash`). */
+  result: string;
   /** Checksum of everything above, so a damaged journal is never used. */
   h: string;
 };
@@ -358,8 +367,17 @@ const journalHash = (journal: Omit<Journal, 'h'>) =>
       journal.hadPhotos,
       journal.previousPhotos,
       journal.previous,
+      journal.result,
     ]),
   );
+
+/** One checksum for a whole set of stored values and images, by key, file name and content. */
+function contentHash(values: ReadonlyMap<string, string>, photos: ReadonlyMap<string, string>): string {
+  const sorted = (pairs: [string, string][]) => pairs.sort(([a], [b]) => (a < b ? -1 : 1));
+  return sha256(
+    asciiJson([sorted([...values].map(([key, text]): [string, string] => [key, sha256(text)])), sorted([...photos])]),
+  );
+}
 
 const isPairList = (value: unknown, valid: (pair: [string, string]) => boolean): value is [string, string][] => {
   if (!Array.isArray(value)) return false;
@@ -386,12 +404,13 @@ function readJournal(text: string): Journal | null {
   } catch {
     return null;
   }
-  const fields = ['format', 'v', 'id', 'createdAt', 'hadPhotos', 'previousPhotos', 'previous', 'h'];
+  const fields = ['format', 'v', 'id', 'createdAt', 'hadPhotos', 'previousPhotos', 'previous', 'result', 'h'];
   if (Object.keys(value).length !== fields.length || fields.some((field) => !(field in value))) return null;
   if (value.format !== JOURNAL_FORMAT || value.v !== JOURNAL_VERSION) return null;
   if (typeof value.id !== 'string' || !OPERATION_ID.test(value.id)) return null;
   if (typeof value.createdAt !== 'string' || Number.isNaN(Date.parse(value.createdAt))) return null;
   if (typeof value.hadPhotos !== 'boolean' || typeof value.h !== 'string') return null;
+  if (typeof value.result !== 'string' || !SHA256_HEX.test(value.result)) return null;
   if (!isPairList(value.previous, ([key]) => isBackedUpKey(key))) return null;
   if (!isPairList(value.previousPhotos, ([path, hash]) => isPhotoPath(path) && SHA256_HEX.test(hash))) return null;
   if (!value.hadPhotos && value.previousPhotos.length > 0) return null;
@@ -404,11 +423,10 @@ const markerText = (journal: Journal) => asciiJson({ t: 'vita-restore-done', id:
 /* ── restoring ─────────────────────────────────────────────────────────── */
 
 /**
- * `restored`: the phone now holds the backup, verified and marked final.
+ * `restored`: the phone now holds the backup, verified, and its journal is gone.
  * `unchanged`: it did not happen; everything was put back and verified.
- * `unresolved`: it could not be finished or settled. The journal still
- * decides what the records should be, so nothing may change until it is
- * settled: the app shows the recovery screen.
+ * `unresolved`: it could not be finished or settled, or its journal could not
+ * be deleted. Nothing may change until it is: the app shows the recovery screen.
  */
 export type RestoreOutcome = 'restored' | 'unchanged' | 'unresolved';
 
@@ -456,29 +474,41 @@ async function putBack(files: BackupFiles, journal: Journal): Promise<boolean> {
   }
 }
 
-/** After putting everything back: the journal goes, then the restore's own folder. True once the journal is gone. */
-async function closeUndone(files: BackupFiles, journal: Journal): Promise<boolean> {
-  try {
-    await files.removeJournal();
-  } catch {
-    return false;
-  }
+/**
+ * Deletes the journal, and says whether it is gone: by looking, because a
+ * deletion can report failure and have worked, or the reverse.
+ */
+async function journalGone(files: BackupFiles): Promise<boolean> {
+  await files.removeJournal().catch(() => undefined);
+  return files.readJournal().then(
+    (text) => text === null,
+    () => false,
+  );
+}
+
+/**
+ * Ends a restore whose records are settled, finished or put back. The journal
+ * goes first, so its marker and the images it set aside are never deleted
+ * while it remains. True once the journal is gone, when changes are safe again.
+ */
+async function close(files: BackupFiles, journal: Journal): Promise<boolean> {
+  if (!(await journalGone(files))) return false;
   await files.removeOperation(journal.id).catch(() => undefined);
   return true;
 }
 
-/**
- * After a restore is marked final: only tidying. The journal goes first, so
- * the marker that makes it final is never deleted while the journal remains.
- * Whatever cannot be deleted now is deleted later; nothing is undone.
- */
-async function tidyFinished(files: BackupFiles, journal: Journal) {
+/** Whether what is stored now is exactly what this restore was meant to leave. */
+async function holdsResult(files: BackupFiles, journal: Journal): Promise<boolean> {
+  let values: Map<string, string>;
   try {
-    await files.removeJournal();
-  } catch {
-    return;
+    values = await storedValues();
+  } catch (error) {
+    if (error instanceof IncompleteReadError) return false;
+    throw error;
   }
-  await files.removeOperation(journal.id).catch(() => undefined);
+  const photos = new Map<string, string>();
+  for (const path of await files.list('photos')) photos.set(path, await files.digest('photos', path));
+  return contentHash(values, photos) === journal.result;
 }
 
 /** Deletes every restore's files that no journal relies on. Best effort. */
@@ -504,7 +534,7 @@ async function undo(files: BackupFiles, journal: Journal): Promise<RestoreOutcom
     setRestoreUnresolved(true);
     return 'unresolved';
   }
-  if ((await putBack(files, journal)) && (await closeUndone(files, journal))) return 'unchanged';
+  if ((await putBack(files, journal)) && (await close(files, journal))) return 'unchanged';
   setRestoreUnresolved(true);
   return 'unresolved';
 }
@@ -512,11 +542,16 @@ async function undo(files: BackupFiles, journal: Journal): Promise<RestoreOutcom
 type Settled = 'none' | 'restored' | 'unchanged' | 'unresolved' | 'untrusted';
 
 /**
- * Settles whatever journal is there. A journal with this restore's valid
- * marker is final, so it is only tidied. One without is put back, but only
- * when `mayPutBack`: at launch or from the recovery screen, when nothing has
- * been saved since. One that cannot be fully checked changes nothing. Every
- * journal left unsettled leaves VITA unresolved.
+ * Settles whatever journal is there. Every journal left behind leaves VITA
+ * unresolved.
+ *
+ * - Its marker is valid, or the phone holds exactly its result: finished, so
+ *   it is only closed.
+ * - No marker, and not its result: it stopped partway, so it is put back, but
+ *   only when `mayPutBack`: at launch or from the recovery screen, where
+ *   nothing can have been saved since.
+ * - A damaged marker, and not its result: it may have finished and something
+ *   changed since. Changes nothing, like a journal that cannot be checked.
  */
 async function settleJournal(files: BackupFiles, mayPutBack: boolean): Promise<Settled> {
   try {
@@ -530,12 +565,17 @@ async function settleJournal(files: BackupFiles, mayPutBack: boolean): Promise<S
       setRestoreUnresolved(true);
       return 'untrusted';
     }
-    if ((await files.readMarker(journal.id)) === markerText(journal)) {
-      await tidyFinished(files, journal);
-      setRestoreUnresolved(false);
-      return 'restored';
-    }
-    if (mayPutBack && (await putBack(files, journal)) && (await closeUndone(files, journal))) {
+    const marker = await files.readMarker(journal.id);
+    if (marker === markerText(journal) || (await holdsResult(files, journal))) {
+      if (await close(files, journal)) {
+        forgetSession();
+        setRestoreUnresolved(false);
+        return 'restored';
+      }
+    } else if (marker !== null) {
+      setRestoreUnresolved(true);
+      return 'untrusted';
+    } else if (mayPutBack && (await putBack(files, journal)) && (await close(files, journal))) {
       setRestoreUnresolved(false);
       return 'unchanged';
     }
@@ -548,9 +588,9 @@ async function settleJournal(files: BackupFiles, mayPutBack: boolean): Promise<S
 
 export function restoreBackup(files: BackupFiles, backup: CheckedBackup): Promise<RestoreOutcome> {
   return withEverythingPaused(async () => {
-    // An earlier restore that is final but not tidied is tidied first. Any
-    // other journal should not exist while changes are allowed; if one does,
-    // VITA stops and asks, rather than put back over what was saved since.
+    // No journal should exist while changes are allowed. If one does, only a
+    // finished restore is closed; otherwise VITA stops, rather than put back
+    // over what was saved since.
     const earlier = await settleJournal(files, false);
     if (earlier === 'unresolved' || earlier === 'untrusted') return 'unresolved';
     // This restore's staged images go whenever it ends before the swap.
@@ -575,6 +615,7 @@ export function restoreBackup(files: BackupFiles, backup: CheckedBackup): Promis
         hadPhotos: await files.exists('photos'),
         previousPhotos,
         previous: [...(await storedValues())],
+        result: contentHash(backup.values, backup.photos),
       };
       journal = { ...body, h: journalHash(body) };
       await files.publishJournal(JSON.stringify(journal));
@@ -585,9 +626,7 @@ export function restoreBackup(files: BackupFiles, backup: CheckedBackup): Promis
       // Nothing has changed yet. There was no journal before this restore,
       // so any there now is this one's, readable or not, and must go before
       // anything else may change.
-      try {
-        if ((await files.readJournal()) !== null) await files.removeJournal();
-      } catch {
+      if (!(await journalGone(files))) {
         setRestoreUnresolved(true);
         return 'unresolved';
       }
@@ -606,17 +645,19 @@ export function restoreBackup(files: BackupFiles, backup: CheckedBackup): Promis
       return undo(files, journal);
     }
 
-    // Final. What remains is tidying, which never undoes it.
+    // Finished, and never undone from here. But while its journal remains,
+    // nothing may be recorded that a later launch could mistake it over.
     forgetSession();
-    await tidyFinished(files, journal);
-    return 'restored';
+    if (await close(files, journal)) return 'restored';
+    setRestoreUnresolved(true);
+    return 'unresolved';
   });
 }
 
 /* ── at launch, and from the recovery screen ──────────────────────────── */
 
 /**
- * `untrusted`: there is a journal VITA cannot fully check, so it changed nothing.
+ * `untrusted`: there is a journal or marker VITA cannot fully check, so it changed nothing.
  * The rest as for `restoreBackup`. `null` when there was nothing to settle.
  */
 export type RecoveryOutcome = RestoreOutcome | 'untrusted';
@@ -638,20 +679,4 @@ export async function recoverInterruptedRestore(files: BackupFiles): Promise<Rec
     setRestoreUnresolved(true);
     return 'unresolved';
   }
-}
-
-/**
- * The person's choice, from the recovery screen, to stop trying to settle a
- * restore and keep the records and photos exactly as they are now. Only the
- * journal is deleted; no record or photo in use is touched.
- */
-export async function keepRecordsAsTheyAre(files: BackupFiles): Promise<boolean> {
-  try {
-    await files.removeJournal();
-  } catch {
-    return false;
-  }
-  setRestoreUnresolved(false);
-  await tidyOperations(files);
-  return true;
 }

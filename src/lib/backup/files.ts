@@ -194,18 +194,19 @@ export const deviceBackupFiles: BackupFiles = {
     if (target.exists) throw new Error('A journal is already there.');
     const aside = restoreFile('journal.next');
     aside.parentDirectory.create({ intermediates: true, idempotent: true });
-    let moved = false;
     try {
       if (aside.exists) aside.delete();
       await aside.write(text);
       if ((await restoreFile('journal.next').text()) !== text) throw new Error('The journal did not read back.');
       // A rename: the journal is either all there or not there.
-      aside.move(target);
-      moved = true;
+      await aside.move(target);
       if ((await restoreFile('journal.json').text()) !== text) throw new Error('The journal did not read back.');
     } catch (error) {
-      const left = restoreFile(moved ? 'journal.json' : 'journal.next');
-      if (left.exists) left.delete();
+      // A move can land and still report failure, so look for both. Neither was here before.
+      for (const name of ['journal.json', 'journal.next']) {
+        const left = restoreFile(name);
+        if (left.exists) left.delete();
+      }
       throw error;
     }
   },

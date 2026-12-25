@@ -5,6 +5,8 @@
  */
 
 const mockDisk = new Map<string, Uint8Array | 'dir'>();
+/** What a file's `move` waits for, or fails with, around the moment it lands. */
+const mockMove = { before: async () => {}, after: async () => {} };
 
 jest.mock('expo-file-system', () => {
   const join = (...parts: (string | { uri: string })[]) =>
@@ -72,12 +74,15 @@ jest.mock('expo-file-system', () => {
     get size() {
       return (mockDisk.get(this.uri) as Uint8Array | undefined)?.length ?? null;
     }
-    move(destination: File) {
+    // An AsyncFunction in Expo's iOS source: nothing has moved when it returns.
+    async move(destination: File) {
+      await mockMove.before();
       // As on iOS: a file is never moved onto one that exists.
       if (mockDisk.has(destination.uri)) throw new Error('destination exists');
       mockDisk.set(destination.uri, mockDisk.get(this.uri)!);
       mockDisk.delete(this.uri);
       this.uri = destination.uri;
+      await mockMove.after();
     }
     async write(content: string, options: { encoding?: string; append?: boolean } = {}) {
       const bytes = options.encoding === 'base64' ? Uint8Array.from(Buffer.from(content, 'base64')) : Uint8Array.from(Buffer.from(content, 'utf8'));
@@ -122,6 +127,8 @@ const photo = (seed: number, size: number) => Uint8Array.from({ length: size }, 
 
 beforeEach(async () => {
   mockDisk.clear();
+  mockMove.before = async () => {};
+  mockMove.after = async () => {};
   await AsyncStorage.clear();
 });
 
@@ -208,3 +215,53 @@ it('stops reading a file with a line longer than any of VITA’s', async () => {
   const reader = await files.openBackup('file:///app/tmp/huge');
   await expect(reader.next()).rejects.toThrow(/larger than VITA can check/);
 }, 30_000);
+
+describe('R3: publishing the journal', () => {
+  const JOURNAL = 'file:///app/Documents/vita-restore/journal.json';
+  const ASIDE = 'file:///app/Documents/vita-restore/journal.next';
+
+  it('waits for a slow move before saying it is published', async () => {
+    let land!: () => void;
+    const landing = new Promise<void>((resolve) => (land = resolve));
+    mockMove.before = () => landing;
+    let settled = false;
+    const publishing = files.publishJournal('{"one":1}').finally(() => (settled = true));
+    publishing.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(settled).toBe(false);
+    land();
+    await publishing;
+    expect(await files.readJournal()).toBe('{"one":1}');
+    expect(mockDisk.has(ASIDE)).toBe(false);
+  });
+
+  it.each(['before', 'after'] as const)('leaves no journal when the move fails %s it lands', async (when) => {
+    mockMove[when] = async () => {
+      throw new Error('move failed');
+    };
+    await expect(files.publishJournal('{"one":1}')).rejects.toThrow('move failed');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(mockDisk.has(JOURNAL)).toBe(false);
+    expect(mockDisk.has(ASIDE)).toBe(false);
+  });
+
+  it.each(['before', 'after'] as const)('changes nothing when a restore’s journal move fails %s it lands', async (when) => {
+    const [mine, theirs] = [photo(1, 50), photo(2, 50)];
+    const image = 'file:///app/Documents/journey-photos/j1/a.jpg';
+    mockDisk.set('file:///app/Documents/journey-photos', 'dir');
+    mockDisk.set('file:///app/Documents/journey-photos/j1', 'dir');
+    mockDisk.set(image, theirs);
+    await AsyncStorage.setItem('vita:v1:journey:weight', '["backup"]');
+    const backup = await checkBackup(files, (await createBackup(files, '1.0.0')).uri);
+    mockDisk.set(image, mine);
+    await AsyncStorage.setItem('vita:v1:journey:weight', '["here"]');
+    mockMove[when] = async () => {
+      throw new Error('move failed');
+    };
+    expect(await restoreBackup(files, backup)).toBe('unchanged');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(mockDisk.get(image)).toEqual(mine);
+    expect(await AsyncStorage.getItem('vita:v1:journey:weight')).toBe('["here"]');
+    expect(mockDisk.has(JOURNAL)).toBe(false);
+  });
+});
