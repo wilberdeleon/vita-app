@@ -2,15 +2,20 @@
 
 What changed for the people using VITA, and what developers must know. Newest first. Full history before December 2026: `git show vita-pre-v1-reset:docs/08-Changelog.md`.
 
-## Unreleased: version 1.0, Phase 1 (December 2026)
+## Unreleased: version 1.0 (December 2026)
 
 **Added**
 
 - **Backup & Restore** in Settings. One file with everything you have recorded, photos included, that you can keep anywhere and restore on any iPhone. Restoring checks the whole file first, shows what it holds, asks, and puts everything back if anything goes wrong.
 - If a restore can be neither completely finished nor undone, VITA keeps everything, shows a recovery screen and records nothing until it is settled, so nothing you add can be lost. Backups now also check every key and photo name (format version 2; version 1 test backups are refused, so make a new one).
 
+- **VITA puts right a change the app closed in the middle of**, and says so the next time it opens: a dose marked as taken, a day cleared or put back, a dose moved to another date, a Journey being started, a photo being added or deleted. It never deletes a dose to do it.
+
 **Fixed**
 
+- If the app closed while *Taken* was being saved, the day looked unanswered, and marking it again recorded a second dose. A dose could also be left on two days, a starting weight without its Journey, or a photo without its image.
+- Adding a custom peptide again after it failed halfway and the app closed made a second one.
+- Undoing or moving a record dropped details saved by a newer version of VITA.
 - **Records could be silently erased.** If saved data failed to load or was damaged, the next entry replaced all of it and VITA said it had saved. Fixed for weight, Journeys, photos, food, saved foods, favorites, water and peptides.
 - Food added while its day was still loading replaced that day's earlier food.
 - Food and water logged around midnight could land on the wrong day.

@@ -37,7 +37,9 @@ As with any request, these services see the phone's network address. Nothing els
 
 **Not everything can be deleted.** There is no "delete all". Photos and weigh-ins in a finished Journey cannot be deleted, nor can a Journey. Records VITA cannot read, or that contradict each other, are kept but not shown, so deletion in Phase 2 must cover them.
 
-**An image can be left behind.** If saving a photo fails and its copy cannot be deleted, VITA says so and tries again while the app is open. After that the copy stays in VITA's photo folder with no record. Phase 2 must find and remove these.
+**An image can be left behind.** If saving a photo fails and its copy cannot be deleted, VITA says so and tries again while the app is open. It tries once more the next time it opens, and again at each launch until the copy is gone. Copies left by a version from before December 2026 are not found; deletion in Phase 2 must cover them.
+
+**A change to two records leaves a short note on the phone** until both are saved, so it can be put right if the app closes in between. It holds the records being changed, stays with VITA's other records, and is deleted when the change is complete. One that cannot be read is kept, and is included in backups.
 
 ## What VITA is built to do
 

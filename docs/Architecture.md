@@ -35,6 +35,8 @@ Everything is in AsyncStorage under `vita:v1:`. These names and shapes are on pe
 | `water:log:<day>` · `water:goal` · `water:prefs` | Water |
 | `peptides:setups` · `peptides:customdefs` | Routines, and peptides the user added |
 | `peptides:log:<day>` · `peptides:routine:log:<day>` | Administrations; taken or skipped |
+| `unfinished:<kind>:<id>` | A change to two records that may not have finished. Normally none |
+| `unfinished-damaged:<kind>:<id>` | A note like that which VITA could not read. Nothing acts on it |
 | `cache:food:<id>` | Food lookups. Safe to lose |
 | `settings:prefs` · `dashboard:layout` · `dashboard:tools` · `fuel:layout` · `fuel:setup` | Display choices. Safe to lose |
 
@@ -104,7 +106,29 @@ If the second step fails, the first is undone, and what the person is told depen
 
 **What survives a half-finished change is a record like any other.** If a dose is left on a day without its own answer, even one that says *Skipped*, only the same dose can be confirmed for that day, and it is used as it stands. A different dose, or *Skipped*, is refused until the person deletes the one that is there. Only a clear that had begun may go on to delete it, only if it has not been edited since, and only from a screen that shows it.
 
-Each such dose is remembered by itself, so clearing or giving another answer does not forget it. This is kept outside the providers, so mounting them again does not lose it, and it is checked against storage each time. It is lost when the app closes.
+Each such dose is remembered by itself, so clearing or giving another answer does not forget it. This is kept outside the providers, so mounting them again does not lose it, and it is checked against storage each time.
+
+### When the app closes between the two
+
+`lib/daily/unfinished.ts`. Before its first write, each change in the table above stores a **note** of what it is about to do, under a key of its own. It deletes the note once the change is complete or completely undone. The first task in each queue after a launch reads the notes and settles them; mounting a provider again does not. A change made by one verified write needs no note and has none.
+
+| Interrupted | At the next launch |
+|---|---|
+| Mark taken, Clear, Undo of a clear | A dose left without its answer gets that answer. **A dose is never deleted**, so a half-done clear is put back, not completed |
+| Move an administration | It stays on the day it came from. Only the copy the move wrote is removed, if both are still exactly as noted |
+| Start a Journey | The Journey is stored, if its weigh-in is exactly as noted, none is active or held, and none is newer |
+| Add a photo | If it has no record, its copy is deleted and the person is asked to add it again |
+| Delete a photo | If the image is gone, so is its record. If the image is there, nothing had been deleted and the photo stays |
+| Add a custom peptide, then its routine | Nothing changes by itself. Adding the same one again uses the one already stored |
+
+- **A note is a reason to look, never an instruction.** What is stored now decides. If it does not fit, nothing changes and the note stays for the next launch.
+- If the note cannot be stored, the change is refused before anything is written. If a finished change's note cannot be deleted, it stays finished, but no further change to those records is accepted until the note is gone. So a note never describes something newer records have overtaken.
+- A note that is damaged, or from a newer version, is moved to `unfinished-damaged:` and authorizes nothing.
+- `RootLayout` tells the person whatever was put right.
+- Notes are in backups and are replaced by a restore, with the records they describe.
+- Records put back or moved keep fields VITA does not know (`asStored`, `editOf` in `daily/storage.ts`).
+
+`src/__tests__/interrupted.test.tsx` closes the app at every write of each change, and again at every write of the next launch. A new change that writes two records needs a note and a row there.
 
 ### Ownership
 
@@ -124,7 +148,9 @@ For Phase 2:
 - **A damaged AsyncStorage index looks like a new install.** The library keeps all small values in one file and, if it cannot parse that file, starts an empty one. VITA cannot tell this from a first launch.
 - **A restore whose journal is damaged, or was written by a version before journal version 3, leaves VITA locked** on the recovery screen with everything kept. Nothing in the app can settle it yet.
 - **Unreadable collections, goals and contested records stay locked** until recovery exists. Trying again helps only if the failure was temporary.
-- **If the app is closed between two writes**, nothing undoes the first. It can leave a weigh-in without a Journey, an administration without an answer, an administration on two days, or a photo file without a record. Nothing looks for these yet, and VITA no longer knows about them: a day like that reads as unanswered, so *Taken* would add a second dose.
+- **Changes interrupted before VITA kept notes are not found.** What an earlier version left half finished stays as it is, photo files without a record included.
+- **An interrupted change that cannot be settled**, because a record beside it cannot be read or contradicts it, stays as it is and is tried at each launch. The screen shows no list of these.
+- A damaged note is kept until everything can be deleted.
 - **The `seen` rule covers doses and routine days only.** Food, water, weigh-ins, photos and routine setup cannot lose another record, but an edit from an out-of-date copy would replace a newer edit of the same one. The app mounts one copy of each provider.
 - Deleting an administration from its own screen leaves the day's *Taken* answer behind.
 - A genuine Journey started after the phone's clock was set back, by a version before this one, could be mistaken for an older unfinished one. It would be held, not lost.

@@ -5,7 +5,7 @@ The only plan. It replaces the Sprint 0–9 roadmap. Each phase needs its own au
 | Phase | Outcome | Status |
 |---|---|---|
 | 1. Foundation reset | Records cannot be silently lost; one clean, recoverable baseline | Done. Approved by Codex at `be8756b`, December 2026 |
-| 2. Data ownership | People can export, restore and delete everything | Milestone 1, backup and restore, corrected after Codex's two reviews; awaiting final verification and the founder's iPhone check. The rest not authorized |
+| 2. Data ownership | People can export, restore and delete everything | 2.1, backup and restore: approved by Codex at `80619a9`, December 2026. 2.2, interrupted changes: built, awaiting Codex's review. Neither checked on an iPhone yet. The rest not authorized |
 | 3. Product identity | One clear, finished-looking app | Not authorized |
 | 4. Signature experience | Journey delivers its payoff | Not authorized |
 | 5. Production hardening | A trustworthy release build | Not authorized |
@@ -20,10 +20,10 @@ Baseline tag and release branch · storage safety · verified dead code removed 
 
 Comes first because, today, a lost phone is a lost history.
 
-- **Milestone 1, backup and restore (built; B1–B6 corrected and verified by Codex; R1–R3 corrected, awaiting its verification).** Export to one file the person keeps: every collection, photos included, with a format version. Restore from that file: check all of it before writing any of it, never merge, undo on failure.
+- **2.1 Backup and restore (approved by Codex at `80619a9`; iPhone check outstanding).** Export to one file the person keeps: every collection, photos included, with a format version. Restore from that file: check all of it before writing any of it, never merge, undo on failure.
+- **2.2 Interrupted changes (built; awaiting Codex's review; iPhone check outstanding).** A change to two records that the app closes in the middle of is settled at the next launch: a dose without its answer or on two days, a starting weigh-in without its Journey, a photo without its record or its image.
 - **Recover unreadable data.** Phase 1 keeps it safe but leaves that collection locked. Offer to export the raw copy and start fresh, with consent. The same for goals, for records that contradict each other, and for a held Journey, which blocks starting a new one.
 - **Delete:** a photo, a Journey, a completed Journey's records, everything. Include records VITA holds but cannot show.
-- **Interrupted changes** across two records: on launch, find and settle a weigh-in without its Journey, an administration without its answer, an administration on two days, and photo files without records, or the reverse.
 - **Old weigh-ins** from before Journeys exist but appear nowhere. Show them.
 - **The storage index.** AsyncStorage starts empty if its index is damaged. Keep separate evidence that records existed, so VITA can warn instead of welcoming a new user.
 - **Dates:** roll over at midnight while open; decide what travel between time zones means.
