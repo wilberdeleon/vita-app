@@ -55,6 +55,11 @@
  *   the move wrote is removed, if it is still exactly that copy.
  *
  * Whatever does not fit stays as it is, remembered as above.
+ *
+ * If the note itself cannot be read, what the change was is not known. A dose
+ * it names that answers nothing makes its routine's day *unknown*, at every
+ * launch, until the person deletes that dose: it may be the one they would be
+ * confirming again. Never guessed from a dose that merely looks alike.
  */
 
 import { formatLogDateLong, isValidLogDate, toLogDate, type LogDate } from '../../daily';
@@ -70,8 +75,8 @@ import {
   undoAndThrow,
   type SafeList,
 } from '../../daily/safeList';
-import { RecordConflictError, asStored, editOf, parseStored, sameRecord, type HeldListener } from '../../daily/storage';
-import { createNotes, tellPerson } from '../../daily/unfinished';
+import { RecordConflictError, asStored, editOf, parseStored, sameRecord, sameStored, type HeldListener } from '../../daily/storage';
+import { createNotes, isAbout, tellPerson, type DamagedNote } from '../../daily/unfinished';
 import { PEPTIDE_HISTORY } from '../data/keys';
 import type { PeptideRepository } from '../data/PeptideRepository';
 import { applyLogChanges, createLogEntry, parseLogEntry, sortLogsNewestFirst } from '../model/logs';
@@ -146,7 +151,7 @@ const notes = createNotes<UnfinishedDay | UnfinishedMove>('peptides', (value, id
   const sameDay = (one: RoutineDayStatus) => one.setupId === log.setupId && one.logDate === log.logDate;
   if (!sameDay(status) || (replaces && !sameDay(replaces))) return null;
   return { kind, log, status, replaces };
-});
+}, "VITA couldn't read its note about a dose that may not have finished saving. It left your records as they are. The day it is on can't be answered until you check that dose; if it shouldn't be there, delete it.");
 /** As stored, so that nothing VITA does not know is lost on the way back. */
 const noteDay = ({ kind, log, status, replaces }: UnfinishedDay) =>
   notes.begin(log.id, {
@@ -253,6 +258,58 @@ export function createPeptideHistory(repository: PeptideRepository) {
   const incompleteLogDays = new Set<LogDate>();
   const unknownDays = new Map<LogDate, 'all' | ReadonlySet<string>>();
 
+  /** Looks once for the dose each damaged note is about, on every day there is. */
+  const lookedFor = new Set<DamagedNote>();
+  async function locateDamaged() {
+    const wanted = notes.damaged().filter((note) => !note.located && !lookedFor.has(note));
+    if (wanted.length === 0) return;
+    const all = await repository.getRecentLogs(Infinity, () => undefined).catch(() => null);
+    for (const note of all ? wanted : []) {
+      lookedFor.add(note);
+      if (all!.some((entry) => isAbout(note, entry.id))) await notes.locate(note);
+    }
+  }
+  /**
+   * Routines whose day may hold a dose that a damaged note is about. That is a
+   * dose it names, not accounted for by the day's answer. If it names none
+   * that was ever found, any unaccounted dose, or one that cannot be read, may be it.
+   */
+  function unsureOn(recorded: readonly PeptideLogEntry[], held: readonly unknown[] | null, answered: readonly RoutineDayStatus[]) {
+    const damaged = notes.damaged();
+    if (damaged.length === 0) return new Set<string>();
+    const lost = damaged.some((note) => !note.located);
+    const mayBe = (id: unknown) => lost || (typeof id === 'string' && damaged.some((note) => isAbout(note, id)));
+    if (held === null) return 'all';
+    const loose = recorded.filter(
+      (entry) => !answered.some((status) => status.linkedLogId === entry.id && status.setupId === entry.setupId) && mayBe(entry.id),
+    );
+    const hidden = unknownFromHeld(held.filter((raw) => mayBe(idOf(raw, 'id'))));
+    return hidden === 'all' ? hidden : new Set([...hidden, ...loose.map((entry) => entry.setupId)]);
+  }
+  /** Adds the days damaged notes leave in doubt to what a range of history says is unknown. */
+  function addUnsure(
+    entries: readonly PeptideLogEntry[],
+    heldLogs: ReadonlyMap<LogDate, readonly unknown[] | null>,
+    statuses: readonly RoutineDayStatus[],
+    unknown: Map<LogDate, 'all' | ReadonlySet<string>>,
+  ) {
+    if (notes.damaged().length === 0) return;
+    for (const day of new Set([...entries.map((entry) => entry.logDate), ...heldLogs.keys()])) {
+      const held = heldLogs.get(day);
+      const on = <T extends { logDate: LogDate }>(records: readonly T[]) => records.filter((record) => record.logDate === day);
+      const unsure = unsureOn(on(entries), held === undefined ? [] : held, on(statuses));
+      const known = unknown.get(day) ?? new Set<string>();
+      if (unsure === 'all' || known === 'all') unknown.set(day, 'all');
+      else if (unsure.size > 0) unknown.set(day, new Set([...known, ...unsure]));
+    }
+  }
+  function markUnknown(day: LogDate, held: readonly unknown[], unsure: 'all' | ReadonlySet<string>) {
+    const unread = held.length > 0 ? unknownFromHeld(held) : new Set<string>();
+    if (unread === 'all' || unsure === 'all') unknownDays.set(day, 'all');
+    else if (unread.size + unsure.size > 0) unknownDays.set(day, new Set([...unread, ...unsure]));
+    else unknownDays.delete(day);
+  }
+
   /** Reads one day of each kind and shows what it says. */
   async function read(day: LogDate) {
     const recorded = await logsOn(day).loadNow();
@@ -267,14 +324,17 @@ export function createPeptideHistory(repository: PeptideRepository) {
     logs = [...logs.filter((entry) => entry.logDate !== day), ...stored];
     if (logsOn(day).held().length > 0) incompleteLogDays.add(day);
     else incompleteLogDays.delete(day);
+    // A dose that was deleted, or put back, may be what made the day unknown.
+    if (notes.damaged().length > 0 && answersOn(day).peek()) showAnswers(day);
   }
   function showAnswers(day: LogDate) {
     const stored = answersOn(day).peek();
     if (stored === null) return;
     answers = [...answers.filter((status) => status.logDate !== day), ...stored];
     const held = answersOn(day).held();
-    if (held.length > 0) unknownDays.set(day, unknownFromHeld(held));
-    else unknownDays.delete(day);
+    // What the day's doses say is only as current as the last time they were read, which `read` does first.
+    const recorded = logsOn(day).peek() ?? logs.filter((entry) => entry.logDate === day);
+    markUnknown(day, held, unsureOn(recorded, logsOn(day).held(), stored));
   }
 
   /* ── writing one record ── */
@@ -283,6 +343,8 @@ export function createPeptideHistory(repository: PeptideRepository) {
     try {
       await logsOn(day).updateNow(change);
     } finally {
+      // Whether the day is in doubt depends on its answers too.
+      if (notes.damaged().length > 0 && !answersOn(day).peek()) await answersOn(day).loadNow().catch(() => undefined);
       showLogs(day);
     }
   }
@@ -305,7 +367,8 @@ export function createPeptideHistory(repository: PeptideRepository) {
   /** The same rule the screens use, so a day shown as unknown is also one that cannot be changed. */
   function requireKnownAnswer(setupId: string, day: LogDate) {
     if (isAnswerUnknown({ everything: false, days: unknownDays }, setupId, day)) {
-      throw new RefusedError("This day's saved answer can't be read, so it can't be changed yet. Nothing was changed.");
+      const damaged = notes.damaged().length > 0 && !answersOn(day).held().length;
+      throw new RefusedError(damaged ? UNSURE : "This day's saved answer can't be read, so it can't be changed yet. Nothing was changed.");
     }
   }
   /** The administration an answer created, if it is really that routine's and really on that day. */
@@ -321,7 +384,7 @@ export function createPeptideHistory(repository: PeptideRepository) {
     return [...(unfinishedDays.get(dayOfRoutine(setupId, day))?.values() ?? [])].flatMap((unfinished) => {
       const log = recorded.find((entry) => isSameEntry(entry, unfinished.log));
       if (!log || (answer?.state === 'taken' && answer.linkedLogId === log.id)) return [];
-      return [{ ...unfinished, log, untouched: sameRecord(log, unfinished.log) }];
+      return [{ ...unfinished, log, untouched: sameStored(log, unfinished.log) }];
     });
   }
   /** Throws unless the day still has the answer, and the dose behind it, that was seen. */
@@ -330,6 +393,8 @@ export function createPeptideHistory(repository: PeptideRepository) {
       throw new RefusedError(DAY_CHANGED);
     }
   }
+  const UNSURE =
+    "A dose saved on this day may be from a change that didn't finish, and VITA can't tell. Nothing was changed. If that dose shouldn't be there, delete it first.";
   const DAY_CHANGED = 'This day has changed since you opened it. Nothing was changed. Check it before trying again.';
   const LOG_CHANGED =
     'This log has changed since you opened it. Nothing was changed. Go back and open it again to see the latest.';
@@ -363,6 +428,7 @@ export function createPeptideHistory(repository: PeptideRepository) {
   const run = <R>(task: () => Promise<R>) =>
     exclusive(PEPTIDE_HISTORY, async () => {
       await notes.ready(putRight);
+      await locateDamaged();
       return task();
     });
 
@@ -379,10 +445,12 @@ export function createPeptideHistory(repository: PeptideRepository) {
     if (holds(logsOn(day), 'id', log.id)) return false;
     // Its details may have been corrected since. It is still the dose that was meant.
     const there = recorded.find((entry) => isSameEntry(entry, log));
+    // It may be the one that cannot be read.
+    if (!there && logsOn(day).held().length > 0) return false;
     const answer = statusFor(answered, setupId, day);
     if (there && !(answer?.state === 'taken' && answer.linkedLogId === log.id)) {
       // Only while the day still has the answer this change found: anything else was decided since.
-      if (!sameRecord(answer, replaces)) return false;
+      if (!sameStored(answer, replaces)) return false;
       // An answer being replaced had no dose behind it. If it has one again, it stands.
       if (answer && administrationFor(answer, recorded)) return false;
       await writeAnswers(day, withAnswer(status));
@@ -413,8 +481,8 @@ export function createPeptideHistory(repository: PeptideRepository) {
     }
     if (found.length > 1) {
       // Anything edited since, or not written by this move, is not VITA's to remove.
-      if (!found.every((entry) => copies.some((copy) => sameRecord(copy, entry)))) return false;
-      const keep = found.find((entry) => sameRecord(entry, copies[0])) ?? found.find((entry) => sameRecord(entry, copies[copies.length - 1]));
+      if (!found.every((entry) => copies.some((copy) => sameStored(copy, entry)))) return false;
+      const keep = found.find((entry) => sameStored(entry, copies[0])) ?? found.find((entry) => sameStored(entry, copies[copies.length - 1]));
       if (!keep) return false;
       for (const extra of found) if (extra !== keep) await writeLogs(extra.logDate, withoutLog(id));
       tellPerson(
@@ -436,6 +504,8 @@ export function createPeptideHistory(repository: PeptideRepository) {
       };
     },
 
+    addUnsure,
+
     /** What is shown for one day now, for a screen that will act on it later. */
     shownDay,
 
@@ -444,9 +514,10 @@ export function createPeptideHistory(repository: PeptideRepository) {
       exclusive(PEPTIDE_HISTORY, async () => {
         // If this cannot be done, history is still shown; no change is accepted until it can.
         await notes.ready(putRight).catch(() => undefined);
-        const badLogDays = new Set<LogDate>();
+        await locateDamaged();
+        const badLogDays = new Map<LogDate, readonly unknown[] | null>();
         const badAnswerDays = new Map<LogDate, 'all' | ReadonlySet<string>>();
-        const onLogProblem: DayProblemListener = (day) => badLogDays.add(day);
+        const onLogProblem: DayProblemListener = (day, held) => badLogDays.set(day, held);
         const onAnswerProblem: DayProblemListener = (day, held) => badAnswerDays.set(day, unknownFromHeld(held));
         const [recent, answered] = await Promise.allSettled([
           repository.getRecentLogs(maxDays, onLogProblem),
@@ -457,13 +528,14 @@ export function createPeptideHistory(repository: PeptideRepository) {
         if (recent.status === 'fulfilled') {
           logs = recent.value;
           incompleteLogDays.clear();
-          badLogDays.forEach((day) => incompleteLogDays.add(day));
+          badLogDays.forEach((_held, day) => incompleteLogDays.add(day));
         }
         if (answered.status === 'fulfilled') {
           answers = answered.value;
           unknownDays.clear();
           badAnswerDays.forEach((unknown, day) => unknownDays.set(day, unknown));
         }
+        addUnsure(logs, badLogDays, answers, unknownDays);
       }),
 
     /** An administration recorded by hand. Always its own record, however alike another is. */
@@ -490,7 +562,7 @@ export function createPeptideHistory(repository: PeptideRepository) {
         }
         if (found.length === 0 || !seen) throw new RefusedError(GONE);
         // A second copy is this dose's own only if an unfinished move wrote it.
-        const ours = found.length === 1 || found.every((entry) => left.some((copy) => sameRecord(copy, entry)));
+        const ours = found.length === 1 || found.every((entry) => left.some((copy) => sameStored(copy, entry)));
         if (!ours || found.some((entry) => !isSameEntry(entry, seen))) throw new RecordConflictError(target);
         if (!found.some((entry) => sameRecord(entry, seen))) {
           // Already saved exactly as asked, by this change or the same one elsewhere.
@@ -603,6 +675,7 @@ export function createPeptideHistory(repository: PeptideRepository) {
         const day = created.logDate;
         const { recorded, answered } = await read(day);
         requireKnownAnswer(setup.id, day);
+        if (recorded.some((entry) => entry.id === created.id) || holds(logsOn(day), 'id', created.id)) throw new RecordConflictError(day);
         const answer = statusFor(answered, setup.id, day);
         const already = answer && administrationFor(answer, recorded);
         if (already && sameDose(already, created)) return already;

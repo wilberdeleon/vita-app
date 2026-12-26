@@ -32,9 +32,10 @@ import {
 } from 'react';
 import { todayLogDate, useDayRollover, type LogDate } from '../../daily';
 import { newId } from '../../daily/ids';
+import { isRecord } from '../../daily/guards';
 import { RefusedError, SOME_HELD, createSafeList, exclusive, failureMessage, rememberForSession } from '../../daily/safeList';
 import { asStored, parseStored } from '../../daily/storage';
-import { createNotes } from '../../daily/unfinished';
+import { createNotes, isAbout } from '../../daily/unfinished';
 import { PEPTIDE_CATALOG, findCatalogDefinition } from '../data/catalog';
 import { asyncStoragePeptideRepository, parseCustomDefinition } from '../data/asyncStorageRepository';
 import { PeptideKeys } from '../data/keys';
@@ -246,9 +247,10 @@ type Props = PropsWithChildren<{
  * Shared by the whole app, so mounting the provider again does not forget it,
  * and noted (`daily/unfinished.ts`), so closing the app does not either. It is
  * shown nowhere and never added by itself: the person may have thought again.
+ * Each is kept until its own routine exists, whatever else is added meanwhile.
  */
-let unplaced: PeptideDefinition | null = null;
-rememberForSession(() => (unplaced = null));
+const unplaced = new Set<string>();
+rememberForSession(() => unplaced.clear());
 const notes = createNotes<{ definition: PeptideDefinition }>('custom-peptide', (value, id) => {
   const definition = parseStored(parseCustomDefinition, value.definition);
   return definition?.id === id ? { definition } : null;
@@ -284,16 +286,23 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
     [repository],
   );
   const history = useMemo(() => createPeptideHistory(repository), [repository]);
+  /** The definitions some routine is for, held routines included. */
+  const usedDefinitions = useCallback(async () => {
+    let held: readonly unknown[] = [];
+    const setups: readonly unknown[] = await repository.getSetups((unusable) => (held = unusable));
+    return new Set([...setups, ...held].map((setup) => (isRecord(setup) ? setup.definitionId : undefined)));
+  }, [repository]);
   /** For a task that holds the definitions' lock. */
   const recallUnplaced = useCallback(
     () =>
       notes.ready(async (_note, id) => {
-        const definition = (await lists.definitions.loadNow()).find((other) => other.id === id);
-        if (!definition || (await repository.getSetups()).some((setup) => setup.definitionId === id)) return true;
-        unplaced = definition;
+        const there = (await lists.definitions.loadNow()).some((other) => other.id === id);
+        // One that cannot be read may still be this one.
+        if ((!there && lists.definitions.held().length === 0) || (await usedDefinitions()).has(id)) return true;
+        unplaced.add(id);
         return false;
       }),
-    [lists, repository],
+    [lists, usedDefinitions],
   );
   const mounted = useRef(true);
 
@@ -398,15 +407,22 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
         let saved = definition;
         await exclusive(PeptideKeys.customDefinitions, async () => {
           await recallUnplaced();
+          // It may be the very one being added.
+          if (notes.unchecked()) throw new RefusedError("VITA couldn't check an earlier peptide that wasn't completely added. Nothing was saved. Try again.");
+          const mayBeLeft = (id: string) => unplaced.has(id) || notes.damaged().some((note) => isAbout(note, id));
           await lists.definitions.updateNow(async (current) => {
-            const left = current.find((other) => other.id === unplaced?.id);
-            if (left?.name === definition.name && left.category === definition.category) {
+            const alike = current.filter(
+              (one) => mayBeLeft(one.id) && one.name === definition.name && one.category === definition.category,
+            );
+            const used = alike.length > 0 ? await usedDefinitions() : null;
+            const left = alike.find((one) => !used!.has(one.id));
+            if (left) {
               saved = left;
+              unplaced.add(left.id);
               return null;
             }
             await notes.begin(definition.id, { definition: asStored(definition) as PeptideDefinition });
-            if (unplaced) await notes.finish(unplaced.id);
-            unplaced = definition;
+            unplaced.add(definition.id);
             return [...current, definition];
           });
         });
@@ -417,7 +433,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
         return null;
       }
     },
-    [lists, recallUnplaced, fail],
+    [lists, recallUnplaced, usedDefinitions, fail],
   );
 
   const addSetup = useCallback(
@@ -516,10 +532,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
         return null;
       });
       if (!added && routine === shell) return null;
-      if (unplaced?.id === definitionId) {
-        unplaced = null;
-        await notes.finish(definitionId);
-      }
+      if (unplaced.delete(definitionId)) await notes.finish(definitionId);
       return routine;
     },
     [changeSetups],
@@ -622,15 +635,16 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
    */
   const readHistory = useCallback(
     async (startDate: LogDate, endDate: LogDate) => {
-      let logsIncomplete = false;
+      const heldLogs = new Map<LogDate, readonly unknown[] | null>();
       const days = new Map<LogDate, 'all' | ReadonlySet<string>>();
       const [logs, statuses] = await Promise.all([
-        repository.getLogsInRange(startDate, endDate, () => (logsIncomplete = true)),
+        repository.getLogsInRange(startDate, endDate, (day, held) => heldLogs.set(day, held)),
         repository.getRoutineStatusesInRange(startDate, endDate, (day, held) => days.set(day, unknownFromHeld(held))),
       ]);
-      return { logs, statuses, unknown: { everything: false, days }, logsIncomplete };
+      history.addUnsure(logs, heldLogs, statuses, days);
+      return { logs, statuses, unknown: { everything: false, days }, logsIncomplete: heldLogs.size > 0 };
     },
-    [repository],
+    [repository, history],
   );
 
   const earliestHistoryDate = useCallback(

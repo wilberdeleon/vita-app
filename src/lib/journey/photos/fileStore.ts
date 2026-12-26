@@ -17,7 +17,7 @@ import { guardWrite } from '../../daily/writeGate';
 import { PHOTO_FILE_PATTERN } from './model';
 
 export interface PhotoFileStore {
-  /** Copies a picked/captured image into owned storage at `file`. */
+  /** Copies a picked/captured image into owned storage at `file`. Rejects with `FileTakenError`, changing nothing, if something is there. */
   copyIn(sourceUri: string, file: string): Promise<void>;
   /** Deletes an owned file, and rejects if it is still there afterwards. Refuses anything outside the photo folder. */
   remove(file: string): Promise<void>;
@@ -33,6 +33,9 @@ function assertOwned(file: string) {
   if (!PHOTO_FILE_PATTERN.test(file)) throw new Error(`Refusing a path outside VITA's photo folder: ${file}`);
 }
 
+/** Another image is where a new one was to go. It is not the new one's to replace or delete. */
+export class FileTakenError extends Error {}
+
 export const documentPhotoFileStore: PhotoFileStore = {
   // Both are refused while a restore runs or is unresolved: it is replacing this folder.
   copyIn: (sourceUri, file) =>
@@ -41,7 +44,9 @@ export const documentPhotoFileStore: PhotoFileStore = {
       const [journeyFolder, name] = file.split('/');
       const folder = new Directory(Paths.document, ROOT, journeyFolder);
       folder.create({ intermediates: true, idempotent: true });
-      await new File(sourceUri).copy(new File(folder, name));
+      const target = new File(folder, name);
+      if (target.exists) throw new FileTakenError();
+      await new File(sourceUri).copy(target);
     }),
 
   remove: (file) =>

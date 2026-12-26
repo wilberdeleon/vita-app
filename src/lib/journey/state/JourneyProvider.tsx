@@ -21,6 +21,8 @@
  * If the app closes between the two, the note left first (`daily/unfinished.ts`)
  * holds both, and the next launch writes the Journey that is missing. Only if
  * its weigh-in is there exactly as written, and nothing else stands in its way.
+ * A weigh-in that is not exactly the one written is never removed or replaced,
+ * whatever id a note gives, and the note that names it is kept.
  *
  * Nothing here is created for the user: no Journey on first run, and none
  * from old 6.4 weigh-ins. If the stored Journeys cannot be read, or one is
@@ -48,7 +50,8 @@ import {
   rememberForSession,
   undoAndThrow,
 } from '../../daily/safeList';
-import { parseStored, sameRecord } from '../../daily/storage';
+import { isRecord } from '../../daily/guards';
+import { parseStored, sameStored } from '../../daily/storage';
 import { createNotes, tellPerson } from '../../daily/unfinished';
 import { asyncStorageJourneyRepository, parseJourney } from '../data/asyncStorageJourneyRepository';
 import { parseWeightEntry } from '../data/asyncStorageRepository';
@@ -111,11 +114,11 @@ type Props = PropsWithChildren<{
 }>;
 
 /**
- * First weigh-ins that may have been left without their Journey, and which
- * Journey that was. Shared by the whole app, like the queue: the provider can
+ * First weigh-ins that may have been left without their Journey, exactly as
+ * written, by the Journey they were for. Shared by the whole app, like the queue: the provider can
  * be mounted again while one is still on disk.
  */
-const stranded = new Map<string, string>();
+const stranded = new Map<string, WeightEntry>();
 rememberForSession(() => stranded.clear());
 
 /** A Journey being started, under its own id. */
@@ -151,7 +154,7 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
     return () => setJourneyLookup(async () => null);
   }, [setJourneyLookup, findStoredJourney]);
 
-  const { putFirstEntry, dropFirstEntry, findStoredEntry } = weight;
+  const { putFirstEntry, dropFirstEntry, readStoredEntries } = weight;
   /** Every task here, so an interrupted start is settled before anything else happens. */
   const run = useCallback(
     <R,>(task: () => Promise<R>, settled: (ready: Promise<void>) => Promise<void> = (ready) => ready): Promise<R> =>
@@ -160,24 +163,28 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
           const current = await list.loadNow();
           // Saved after all. Whatever has happened to it since, it was started.
           if (current.some((other) => other.id === journey.id)) return true;
-          const weighIn = await findStoredEntry(first.id);
-          if (!weighIn) return true;
-          stranded.set(first.id, journey.id);
+          const { entries, held } = await readStoredEntries();
+          const concerns = (other: unknown) => isRecord(other) && (other.id === first.id || other.journeyId === journey.id);
+          // Nothing was written, or it was taken back.
+          if (!entries.some(concerns) && held.every((raw) => isRecord(raw) && raw.id !== undefined && !concerns(raw))) return true;
+          const weighIn = entries.find((entry) => sameStored(entry, first));
+          // Not the one this change wrote: a different record, or changed since. Not VITA's to touch.
+          if (!weighIn || held.some(concerns)) return false;
+          stranded.set(journey.id, first);
           const mayStart =
-            sameRecord(weighIn, first) &&
             list.held().length === 0 &&
             !activeJourney(current) &&
             current.every((other) => Date.parse(other.createdAt) < Date.parse(journey.createdAt));
           if (!mayStart) return false;
           await list.updateNow((stored) => addJourney(stored, journey));
-          stranded.delete(first.id);
+          stranded.delete(journey.id);
           tellPerson(`Starting “${journey.name}” didn't finish last time. It is saved now, with its starting weight.`);
           return true;
         });
         await settled(ready);
         return task();
       }),
-    [list, findStoredEntry],
+    [list, readStoredEntries],
   );
 
   /** Shows what is stored, if that is known. */
@@ -254,11 +261,9 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
           const first = createWeightEntry({ weight: startingWeight, unit, loggedAt: now, journeyId: journey.id });
 
           // A Journey that seemed not to save may have been saved after all. Its weigh-in is then history.
-          const replaces = new Set(
-            [...stranded].filter(([, owner]) => !current.some((other) => other.id === owner)).map(([id]) => id),
-          );
+          const replaces = [...stranded].filter(([owner]) => !current.some((other) => other.id === owner)).map(([, left]) => left);
           const takeBack = await notes.begin(journey.id, { first, journey });
-          stranded.set(first.id, journey.id);
+          stranded.set(journey.id, first);
           try {
             await putFirstEntry(first, replaces);
           } catch (error) {
@@ -272,18 +277,26 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
             // It may have been saved after all, and its weigh-in with it.
             if (!stored || stored.some((other) => other.id === journey.id)) throw error;
             try {
-              await undoAndThrow(error, () => dropFirstEntry(first.id));
+              await undoAndThrow(error, () => dropFirstEntry(first));
             } catch (outcome) {
               if (!(outcome instanceof UnfinishedError)) await takeBack();
               throw outcome;
             }
           }
-          for (const owner of new Set(stranded.values())) await notes.finish(owner);
-          stranded.clear();
+          await notes.finish(journey.id);
+          stranded.delete(journey.id);
+          // Only the notes whose weigh-in is really gone. If that cannot be read now, the next launch finds out.
+          const left = await readStoredEntries().catch(() => null);
+          for (const [owner, weighIn] of left ? [...stranded] : []) {
+            const saved = current.some((other) => other.id === owner);
+            if (!saved && [...left!.entries, ...left!.held].some((other) => isRecord(other) && other.id === weighIn.id)) continue;
+            await notes.finish(owner);
+            stranded.delete(owner);
+          }
           return journey;
         }),
       ),
-    [attempt, run, list, putFirstEntry, dropFirstEntry],
+    [attempt, run, list, putFirstEntry, dropFirstEntry, readStoredEntries],
   );
 
   /** Changes the Journey as it is stored now, and only while it is active. */

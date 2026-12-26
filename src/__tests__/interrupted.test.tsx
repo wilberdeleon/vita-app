@@ -17,12 +17,24 @@ jest.mock('../lib/haptics', () => ({ vitaHaptic: () => undefined }));
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act } from 'react-test-renderer';
 import { shiftLogDate, todayLogDate } from '../lib/daily';
-import { forgetSession } from '../lib/daily/safeList';
 import { onSettled } from '../lib/daily/unfinished';
 import { createPeptideSetup } from '../lib/peptides';
 import { checkBackup, createBackup, restoreBackup } from '../lib/backup';
 import { memoryFiles, resetRestoreState } from './backupHarness';
-import { breakStorage, copiedPhotos, launch, photoFileStore, put, quit, raw, repairStorage, type App } from './safetyHarness';
+import {
+  HOW,
+  breakStorage,
+  closeApp,
+  copiedPhotos,
+  interfere,
+  launch,
+  put,
+  quit,
+  raw,
+  repairStorage,
+  type App,
+  type How,
+} from './safetyHarness';
 
 const TODAY = todayLogDate();
 const EARLIER = shiftLogDate(TODAY, -3);
@@ -212,47 +224,6 @@ const CHANGES: Record<string, Change> = {
   },
 };
 
-type How = 'closes before' | 'closes after' | 'fails' | 'happens but reports failure';
-const HOW: How[] = ['closes before', 'closes after', 'fails', 'happens but reports failure'];
-
-/** Interferes with the `k`th write or file change. Once the app has closed, nothing works, reads included. */
-function interfere(how: How, k: number) {
-  let n = 0;
-  let closed = false;
-  const repairs: (() => void)[] = [];
-  const wrap = (holder: Record<string, unknown>, name: string, counts: boolean) => {
-    const real = holder[name] as jest.Mock & ((...args: unknown[]) => Promise<unknown>);
-    const working = real.getMockImplementation?.() ?? real;
-    const interfered = async (...args: unknown[]) => {
-      const mine = counts && !closed && (n += 1) === k;
-      if (mine && how === 'closes before') closed = true;
-      if (closed || (mine && how === 'fails')) throw new Error('interrupted');
-      const result = await working(...args);
-      if (mine && how === 'closes after') closed = true;
-      if (closed || mine) throw new Error('interrupted');
-      return result;
-    };
-    if (real.mockImplementation) {
-      real.mockImplementation(interfered);
-      repairs.push(() => real.mockImplementation(working as never));
-    } else {
-      holder[name] = interfered;
-      repairs.push(() => (holder[name] = real));
-    }
-  };
-  const storage = AsyncStorage as unknown as Record<string, unknown>;
-  for (const name of ['setItem', 'removeItem']) wrap(storage, name, true);
-  for (const name of ['getItem', 'getAllKeys']) wrap(storage, name, false);
-  for (const name of ['copyIn', 'remove']) wrap(photoFileStore, name, true);
-  wrap(photoFileStore, 'exists', false);
-  return { reached: () => n >= k, repair: () => repairs.forEach((repair) => repair()) };
-}
-
-/** Closes the app: everything held in memory is gone. */
-async function closeApp() {
-  await quit();
-  forgetSession();
-}
 type Saved = { pairs: [string, string][]; files: string[] };
 async function save(): Promise<Saved> {
   const keys = await AsyncStorage.getAllKeys();

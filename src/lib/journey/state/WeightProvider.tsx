@@ -35,7 +35,9 @@ import {
   useState,
   type PropsWithChildren,
 } from 'react';
+import { isRecord } from '../../daily/guards';
 import { RefusedError, createSafeList, failureMessage } from '../../daily/safeList';
+import { RecordConflictError, sameStored } from '../../daily/storage';
 import { asyncStorageWeightRepository } from '../data/asyncStorageRepository';
 import { JOURNEY_RECORDS } from '../data/keys';
 import type { WeightRepository } from '../data/WeightRepository';
@@ -90,11 +92,11 @@ export type WeightContextValue = WeightState & {
    * the first weigh-in of a Journey that does not exist yet, in place of any
    * that earlier attempts left behind. Rejects if it was not stored.
    */
-  putFirstEntry: (entry: WeightEntry, replaces: ReadonlySet<string>) => Promise<void>;
+  putFirstEntry: (entry: WeightEntry, replaces: readonly WeightEntry[]) => Promise<void>;
   /** Takes it back again when the Journey could not be stored. */
-  dropFirstEntry: (id: string) => Promise<void>;
-  /** Reads one stored weigh-in, for a task that already holds `JOURNEY_RECORDS`. */
-  findStoredEntry: (id: string) => Promise<WeightEntry | null>;
+  dropFirstEntry: (entry: WeightEntry) => Promise<void>;
+  /** Reads the stored weigh-ins and the held ones, for a task that already holds `JOURNEY_RECORDS`. */
+  readStoredEntries: () => Promise<{ entries: readonly WeightEntry[]; held: readonly unknown[] }>;
 };
 
 /** Reads one stored Journey. Called while `JOURNEY_RECORDS` is held. */
@@ -256,19 +258,31 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
     [list, show],
   );
   const putFirstEntry = useCallback(
-    (entry: WeightEntry, replaces: ReadonlySet<string>) =>
-      changeFirst((current) => addWeightEntry(current.filter((other) => !replaces.has(other.id)), entry)),
-    [changeFirst],
+    (entry: WeightEntry, replaces: readonly WeightEntry[]) =>
+      changeFirst((current) => {
+        const idHeld = (id: string) => list.held().some((raw) => isRecord(raw) && raw.id === id);
+        if (current.some((other) => other.id === entry.id) || idHeld(entry.id)) throw new RecordConflictError('weight');
+        // Compared here, with what is stored at this moment: an id alone says nothing about whose it is.
+        const theirs = (other: WeightEntry) => !idHeld(other.id) && replaces.some((left) => sameStored(left, other));
+        return addWeightEntry(current.filter((other) => !theirs(other)), entry);
+      }),
+    [changeFirst, list],
   );
   const dropFirstEntry = useCallback(
-    (id: string) => changeFirst((current) => removeWeightEntry(current, id)),
+    (entry: WeightEntry) =>
+      changeFirst((current) => {
+        const there = current.find((other) => other.id === entry.id);
+        if (there && !sameStored(there, entry)) throw new RecordConflictError('weight');
+        return removeWeightEntry(current, entry.id);
+      }),
     [changeFirst],
   );
 
-  const findStoredEntry = useCallback(
-    async (id: string) => (await repository.getEntries()).find((entry) => entry.id === id) ?? null,
-    [repository],
-  );
+  const readStoredEntries = useCallback(async () => {
+    let held: readonly unknown[] = [];
+    const entries = await repository.getEntries((unusable) => (held = unusable));
+    return { entries, held };
+  }, [repository]);
 
   const setUnit = useCallback(
     async (unit: WeightUnit) => {
@@ -305,7 +319,7 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
       setJourneyLookup,
       putFirstEntry,
       dropFirstEntry,
-      findStoredEntry,
+      readStoredEntries,
     }),
     [
       status,
@@ -324,7 +338,7 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
       setJourneyLookup,
       putFirstEntry,
       dropFirstEntry,
-      findStoredEntry,
+      readStoredEntries,
     ],
   );
 

@@ -70,6 +70,11 @@ export function removeKey(key: string): Promise<void> {
   return guardWrite(() => AsyncStorage.removeItem(key));
 }
 
+/** A stored value exactly as it is, readable or not. `null` when there is none. */
+export function readText(key: string): Promise<string | null> {
+  return AsyncStorage.getItem(key);
+}
+
 /** Keeps a value exactly as it is under another name. The first is deleted only once the second is stored. */
 export function setAside(key: string, under: string): Promise<void> {
   return guardWrite(async () => {
@@ -121,6 +126,13 @@ export function sameRecord(a: unknown, b: unknown): boolean {
 const originals = new WeakMap<object, unknown>();
 /** `record` as it was stored, or itself if it never was. */
 export const asStored = (record: object): unknown => originals.get(record) ?? record;
+/**
+ * Whether two records are the same in everything that was stored, fields VITA
+ * does not know included. `sameRecord` cannot see those, so only this may
+ * decide that a record is one VITA wrote, and may be removed or replaced.
+ */
+export const sameStored = (a: object | undefined, b: object | undefined): boolean =>
+  a && b ? sameRecord(asStored(a), asStored(b)) : a === b;
 /** Reads one record kept outside its own list, such as in an unfinished change's note. */
 export function parseStored<T extends object>(parse: (value: unknown) => T | null, raw: unknown): T | null {
   const record = parse(raw);

@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { ToastProvider } from '../components/ui';
+import { forgetSession } from '../lib/daily/safeList';
 import { JourneyProvider, PhotosProvider, WeightProvider, useJourneys, usePhotos, useWeight } from '../lib/journey';
 import { NutritionProvider, useNutrition } from '../lib/nutrition';
 import { PeptideProvider, usePeptideContext } from '../lib/peptides';
@@ -147,3 +148,47 @@ export const put = (key: string, value: unknown) =>
   AsyncStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
 export const raw = (key: string) => AsyncStorage.getItem(key);
 export const stored = async (key: string): Promise<{ id: string }[]> => JSON.parse((await raw(key)) ?? '[]');
+
+/* ── closing the app halfway ── */
+
+export type How = 'closes before' | 'closes after' | 'fails' | 'happens but reports failure';
+export const HOW: How[] = ['closes before', 'closes after', 'fails', 'happens but reports failure'];
+
+/** Interferes with the `k`th write or file change. Once the app has closed, nothing works, reads included. */
+export function interfere(how: How, k: number) {
+  let n = 0;
+  let closed = false;
+  const repairs: (() => void)[] = [];
+  const wrap = (holder: Record<string, unknown>, name: string, counts: boolean) => {
+    const real = holder[name] as jest.Mock & ((...args: unknown[]) => Promise<unknown>);
+    const working = real.getMockImplementation?.() ?? real;
+    const interfered = async (...args: unknown[]) => {
+      const mine = counts && !closed && (n += 1) === k;
+      if (mine && how === 'closes before') closed = true;
+      if (closed || (mine && how === 'fails')) throw new Error('interrupted');
+      const result = await working(...args);
+      if (mine && how === 'closes after') closed = true;
+      if (closed || mine) throw new Error('interrupted');
+      return result;
+    };
+    if (real.mockImplementation) {
+      real.mockImplementation(interfered);
+      repairs.push(() => real.mockImplementation(working as never));
+    } else {
+      holder[name] = interfered;
+      repairs.push(() => (holder[name] = real));
+    }
+  };
+  const storage = AsyncStorage as unknown as Record<string, unknown>;
+  for (const name of ['setItem', 'removeItem']) wrap(storage, name, true);
+  for (const name of ['getItem', 'getAllKeys']) wrap(storage, name, false);
+  for (const name of ['copyIn', 'remove']) wrap(photoFileStore, name, true);
+  wrap(photoFileStore, 'exists', false);
+  return { reached: () => n >= k, repair: () => repairs.forEach((repair) => repair()) };
+}
+
+/** Closes the app: everything held in memory is gone. */
+export async function closeApp() {
+  await quit();
+  forgetSession();
+}

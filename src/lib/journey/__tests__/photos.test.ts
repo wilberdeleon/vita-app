@@ -44,7 +44,7 @@ jest.mock('expo-file-system', () => {
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { JourneyKeys } from '../data/keys';
-import { documentPhotoFileStore } from '../photos/fileStore';
+import { FileTakenError, documentPhotoFileStore } from '../photos/fileStore';
 import {
   PHOTO_FILE_PATTERN,
   exifTakenAt,
@@ -172,6 +172,13 @@ describe('the owned file store', () => {
     expect(mockFs.created).toEqual(['file:///doc/journey-photos/j1']);
     expect(mockFs.copied).toEqual([{ from: 'file:///tmp/ImagePicker/abc.jpg', to: 'file:///doc/journey-photos/j1/photo_1.jpg' }]);
     expect(documentPhotoFileStore.uriFor('j1/photo_1.jpg')).toBe('file:///doc/journey-photos/j1/photo_1.jpg');
+  });
+
+  it('never copies over an image that is there', async () => {
+    mockFs.existing.add('file:///doc/journey-photos/j1/photo_1.jpg');
+    await expect(documentPhotoFileStore.copyIn('file:///tmp/a.jpg', 'j1/photo_1.jpg')).rejects.toThrow(FileTakenError);
+    expect(mockFs.copied).toEqual([]);
+    expect(mockFs.deleted).toEqual([]);
   });
 
   it('deletes only an owned file, and only when it exists', async () => {

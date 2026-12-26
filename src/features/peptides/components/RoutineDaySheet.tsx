@@ -129,7 +129,7 @@ export function RoutineDaySheet({
 
           {unknown ? (
             <Text style={[styles.note, { color: surfaces.textTertiary }]}>
-              This day's saved answer couldn't be read, so it can't be changed yet. VITA has kept it.
+              VITA can't tell how this day was answered, so it can't be changed yet. It has kept what is saved.
             </Text>
           ) : null}
 

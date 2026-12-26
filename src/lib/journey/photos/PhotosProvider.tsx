@@ -31,6 +31,11 @@
  * known. A photo whose image is already gone loses its record. If the image
  * is still there, nothing had been deleted, and the photo stays.
  *
+ * An image is deleted only if VITA can tell whose it is. A new photo's place is
+ * seen to be empty first, and its note says so; if something is there, that
+ * image stays and the photo is refused. *Whether a file is there* has three
+ * answers: yes, no, and could not be told, which never counts as either.
+ *
  * Completed Journeys are read-only: add, re-date and delete all refuse them.
  */
 
@@ -52,12 +57,12 @@ import {
   failureMessage,
   rememberForSession,
 } from '../../daily/safeList';
-import { RecordConflictError, asStored, parseStored, sameRecord } from '../../daily/storage';
+import { RecordConflictError, asStored, parseStored, sameStored } from '../../daily/storage';
 import { createNotes, tellPerson } from '../../daily/unfinished';
 import { isRecord } from '../../daily/guards';
 import { JOURNEY_RECORDS } from '../data/keys';
 import { useJourneys } from '../state/JourneyProvider';
-import { documentPhotoFileStore, type PhotoFileStore } from './fileStore';
+import { FileTakenError, documentPhotoFileStore, type PhotoFileStore } from './fileStore';
 import { isValidPhotoTime, newProgressPhoto, photoExtension, photosForJourney, type ProgressPhoto } from './model';
 import { asyncStoragePhotoRepository, parsePhoto, type PhotoRepository } from './repository';
 
@@ -116,12 +121,22 @@ function leftoversIn(files: PhotoFileStore): Set<string> {
   return known;
 }
 
+type UnfinishedPhoto = {
+  kind: 'adding' | 'deleting';
+  photo: ProgressPhoto;
+  /** Nothing was at `photo.file` when this photo was about to be copied there, so what is there now is its own. */
+  placeWasFree?: boolean;
+};
 /** A photo being added or deleted, under its own id. */
-const notes = createNotes<{ kind: 'adding' | 'deleting'; photo: ProgressPhoto }>('photos', (value, id) => {
+const notes = createNotes<UnfinishedPhoto>('photos', (value, id) => {
   const photo = parseStored(parsePhoto, value.photo);
   const { kind } = value;
-  return photo?.id === id && (kind === 'adding' || kind === 'deleting') ? { kind, photo } : null;
+  if (photo?.id !== id || (kind !== 'adding' && kind !== 'deleting')) return null;
+  return { kind, photo, placeWasFree: value.placeWasFree === true && idOfFile(photo.file) === id };
 });
+/** Whether a record may be this photo, or mean its image. One VITA cannot read may be either. */
+const mayMean = (photo: ProgressPhoto) => (other: unknown) =>
+  !isRecord(other) || other.id === photo.id || other.file === photo.file;
 const idOfFile = (file: string) => file.replace(/^.*\/|\.[^.]*$/g, '');
 
 export function PhotosProvider({ children, repository = asyncStoragePhotoRepository, files = documentPhotoFileStore }: Props) {
@@ -146,38 +161,38 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
   }, [list]);
 
   const clearLeftovers = useCallback(async () => {
-    for (const file of leftovers) {
-      try {
-        await files.remove(file);
-        leftovers.delete(file);
-        await notes.finish(idOfFile(file));
-      } catch {
-        // Still there; the next change or load tries again.
+    if (leftovers.size === 0) return;
+    await exclusive(JOURNEY_RECORDS, async () => {
+      for (const file of leftovers) {
+        try {
+          await files.remove(file);
+          leftovers.delete(file);
+          await notes.finish(idOfFile(file));
+        } catch {
+          // Still there; the next change or load tries again.
+        }
       }
-    }
+    }).catch(() => undefined);
   }, [files, leftovers]);
 
   /** Every task here, so an interrupted change is settled before anything else happens. */
   const run = useCallback(
     <R,>(task: () => Promise<R>, settled: (ready: Promise<void>) => Promise<void> = (ready) => ready): Promise<R> =>
       exclusive(JOURNEY_RECORDS, async () => {
-        const ready = notes.ready(async ({ kind, photo }) => {
+        const ready = notes.ready(async ({ kind, photo, placeWasFree }) => {
           const current = await list.loadNow();
           const record = current.find((other) => other.id === photo.id);
           const others: readonly unknown[] = [...list.held(), ...current.filter((other) => other !== record)];
-          // A record VITA cannot read may be this photo, or mean this file.
-          const contested = others.some((other) => !isRecord(other) || other.id === photo.id || other.file === photo.file);
+          const contested = others.some(mayMean(photo));
           if (kind === 'adding') {
             if (record) return true;
-            if (contested) return false;
-            leftovers.add(photo.file);
+            if (contested || !placeWasFree) return false;
             await files.remove(photo.file);
-            leftovers.delete(photo.file);
             tellPerson("A photo you were adding wasn't completely saved last time, so it isn't in VITA. Please add it again.");
             return true;
           }
           if (!record || (await files.exists(photo.file))) return true;
-          if (contested || !sameRecord(record, photo)) return false;
+          if (contested || !sameStored(record, photo)) return false;
           await list.updateNow((stored) => stored.filter((other) => other.id !== photo.id));
           tellPerson("Deleting a photo didn't finish last time. It is completely deleted now.");
           return true;
@@ -185,7 +200,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
         await settled(ready);
         return task();
       }),
-    [list, files, leftovers],
+    [list, files],
   );
 
   const reload = useCallback(async () => {
@@ -262,6 +277,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
       const tidy = async (error?: unknown) => {
         if (!copied) return;
         if (error === undefined) return notes.finish(photo.id);
+        if (error instanceof FileTakenError) return notes.finish(photo.id);
         const stored = list.peek();
         if (error instanceof SaveFailedError && (!stored || stored.some((other) => other.id === photo.id))) return;
         try {
@@ -278,7 +294,10 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
           const journey = await activeJourney(journeyId);
           if (!isValidPhotoTime(takenAt, journey)) throw new RefusedError("That date doesn't fit this Journey. Nothing was saved.");
           // Copied only now, once the records it belongs with are known.
-          await notes.begin(photo.id, { kind: 'adding', photo });
+          if ([...current, ...list.held()].some(mayMean(photo)) || (await files.exists(photo.file))) {
+            throw new RefusedError("We couldn't save that photo. Nothing was saved. Please add it again.");
+          }
+          await notes.begin(photo.id, { kind: 'adding', photo, placeWasFree: true });
           copied = true;
           await files.copyIn(sourceUri, photo.file);
           return [...current, photo];
@@ -327,8 +346,14 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
           try {
             await files.remove(photo.file);
           } catch {
-            // It may be gone all the same.
-            if (await files.exists(photo.file).catch(() => true)) {
+            // It may be gone all the same. If that cannot be told either, the note stays, to be checked at the next launch.
+            const there = await files.exists(photo.file).catch(() => null);
+            if (there === null) {
+              throw new RefusedError(
+                "VITA can't tell whether that photo's image was deleted. Its place in this Journey was kept. You can try again, and VITA will check the next time it opens.",
+              );
+            }
+            if (there) {
               await takeBack();
               throw new RefusedError("The photo couldn't be deleted. It is still in VITA; nothing was removed.");
             }
