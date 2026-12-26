@@ -14,6 +14,8 @@ What changed for the people using VITA, and what developers must know. Newest fi
 **Fixed**
 
 - If the app closed while *Taken* was being saved, the day looked unanswered, and marking it again recorded a second dose. A dose could also be left on two days, a starting weight without its Journey, or a photo without its image.
+- If VITA's note about an unfinished change is damaged or does not match your records, nothing is removed or replaced because of it, and a dose it may be about cannot be recorded a second time.
+- A new photo can never replace or delete an image that is already there. If VITA can't tell whether an image was deleted, it says so and checks again.
 - Adding a custom peptide again after it failed halfway and the app closed made a second one.
 - Undoing or moving a record dropped details saved by a newer version of VITA.
 - **Records could be silently erased.** If saved data failed to load or was damaged, the next entry replaced all of it and VITA said it had saved. Fixed for weight, Journeys, photos, food, saved foods, favorites, water and peptides.

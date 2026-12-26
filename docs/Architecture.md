@@ -36,7 +36,8 @@ Everything is in AsyncStorage under `vita:v1:`. These names and shapes are on pe
 | `peptides:setups` · `peptides:customdefs` | Routines, and peptides the user added |
 | `peptides:log:<day>` · `peptides:routine:log:<day>` | Administrations; taken or skipped |
 | `unfinished:<kind>:<id>` | A change to two records that may not have finished. Normally none |
-| `unfinished-damaged:<kind>:<id>` | A note like that which VITA could not read. Nothing acts on it |
+| `unfinished-damaged:<kind>:<id>` | A note like that which VITA could not read, exactly as it was. It authorizes nothing, but protects the records it is about |
+| `unfinished-located:<kind>:<id>` | The record that damaged note is about was found once |
 | `cache:food:<id>` | Food lookups. Safe to lose |
 | `settings:prefs` · `dashboard:layout` · `dashboard:tools` · `fuel:layout` · `fuel:setup` | Display choices. Safe to lose |
 
@@ -117,18 +118,22 @@ Each such dose is remembered by itself, so clearing or giving another answer doe
 | Mark taken, Clear, Undo of a clear | A dose left without its answer gets that answer. **A dose is never deleted**, so a half-done clear is put back, not completed |
 | Move an administration | It stays on the day it came from. Only the copy the move wrote is removed, if both are still exactly as noted |
 | Start a Journey | The Journey is stored, if its weigh-in is exactly as noted, none is active or held, and none is newer |
-| Add a photo | If it has no record, its copy is deleted and the person is asked to add it again |
+| Add a photo | If it has no record, and its note says its place was empty before the copy, its copy is deleted and the person is asked to add it again |
 | Delete a photo | If the image is gone, so is its record. If the image is there, nothing had been deleted and the photo stays |
 | Add a custom peptide, then its routine | Nothing changes by itself. Adding the same one again uses the one already stored |
 
 - **A note is a reason to look, never an instruction.** What is stored now decides. If it does not fit, nothing changes and the note stays for the next launch.
 - If the note cannot be stored, the change is refused before anything is written. If a finished change's note cannot be deleted, it stays finished, but no further change to those records is accepted until the note is gone. So a note never describes something newer records have overtaken.
-- A note that is damaged, or from a newer version, is moved to `unfinished-damaged:` and authorizes nothing.
+- **An id or a file name never proves whose a record or file is.** Only a record that is the same in everything stored, unknown fields included (`sameStored`), is VITA's own to remove or replace, and it is compared again inside the write that does it. `sameRecord` cannot see unknown fields, so it may not decide this.
+- **"Could not be told" is an answer of its own.** A file check that fails counts neither as there nor as gone: the note stays, and the person is told VITA can't tell. A note that could not be checked at launch is tried again by the next task; until it was, no custom peptide can be added, as it may be the same one.
+- A photo is never copied to a place that is taken, and what is there is never deleted.
+- Each custom peptide without its routine keeps its own note until its own routine exists.
+- A note that is damaged, or from a newer version, is moved to `unfinished-damaged:` and authorizes nothing. **It still protects.** If it names a stored dose that its day's answer does not account for, that routine's day is *unknown* at every launch, so it offers no Taken or Skipped, until the person deletes that dose. If it names no dose that was ever found, any unaccounted dose may be the one, so days with one are unknown for that dose's routine; days without one are not affected. A dose is never matched by what it looks like.
 - `RootLayout` tells the person whatever was put right.
 - Notes are in backups and are replaced by a restore, with the records they describe.
 - Records put back or moved keep fields VITA does not know (`asStored`, `editOf` in `daily/storage.ts`).
 
-`src/__tests__/interrupted.test.tsx` closes the app at every write of each change, and again at every write of the next launch. A new change that writes two records needs a note and a row there.
+`src/__tests__/recoveryOwnership.test.tsx` covers notes that are damaged or do not fit what is stored. `src/__tests__/interrupted.test.tsx` closes the app at every write of each change, and again at every write of the next launch. A new change that writes two records needs a note and a row there.
 
 ### Ownership
 
@@ -150,7 +155,8 @@ For Phase 2:
 - **Unreadable collections, goals and contested records stay locked** until recovery exists. Trying again helps only if the failure was temporary.
 - **Changes interrupted before VITA kept notes are not found.** What an earlier version left half finished stays as it is, photo files without a record included.
 - **An interrupted change that cannot be settled**, because a record beside it cannot be read or contradicts it, stays as it is and is tried at each launch. The screen shows no list of these.
-- A damaged note is kept until everything can be deleted.
+- **A damaged note is kept until everything can be deleted**, and nothing in the app can clear it. One about a dose on two days leaves both days unknown, and neither copy can be deleted. One that names no dose VITA ever found keeps restricting days with a dose logged by hand and no answer.
+- A half-finished start or move that does not match its note keeps its note and its records. A starting weigh-in like that is not shown.
 - **The `seen` rule covers doses and routine days only.** Food, water, weigh-ins, photos and routine setup cannot lose another record, but an edit from an out-of-date copy would replace a newer edit of the same one. The app mounts one copy of each provider.
 - Deleting an administration from its own screen leaves the day's *Taken* answer behind.
 - A genuine Journey started after the phone's clock was set back, by a version before this one, could be mistaken for an older unfinished one. It would be held, not lost.
