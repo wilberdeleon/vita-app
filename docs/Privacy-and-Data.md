@@ -35,11 +35,30 @@ As with any request, these services see the phone's network address. Nothing els
 
 **Expo Go and a real build do not share data.** Records made in Expo Go live inside Expo Go and will not appear in a TestFlight or App Store build. The founder's records need export before that move.
 
-**Not everything can be deleted.** There is no "delete all". Photos and weigh-ins in a finished Journey cannot be deleted, nor can a Journey. Records VITA cannot read, or that contradict each other, are kept but not shown, so deletion in Phase 2 must cover them.
+**Some things can only be deleted together.** Photos and weigh-ins in a finished Journey cannot be deleted on their own, nor can a Journey. Deleting everything does include them.
 
-**An image can be left behind.** If saving a photo fails and its copy cannot be deleted, VITA says so and tries again while the app is open. It tries once more the next time it opens, and again at each launch until the copy is gone. It deletes the image only if it can recognize it as that copy; one it cannot, such as a copy cut short, is kept. Copies left by a version from before December 2026 are not found; deletion in Phase 2 must cover them.
+**An image can be left behind.** If saving a photo fails and its copy cannot be deleted, VITA says so and tries again while the app is open. It tries once more the next time it opens, and again at each launch until the copy is gone. It deletes the image only if it can recognize it as that copy; one it cannot, such as a copy cut short, is kept. Copies left by a version from before December 2026 are not found. Deleting everything deletes all of these.
 
 **A change to two records leaves a short note on the phone** until both are saved, so it can be put right if the app closes in between. It holds the records being changed, stays with VITA's other records, and is deleted when the change is complete. One that cannot be read, or does not match the records, is kept and is included in backups.
+
+**The photo picker makes its own copy.** iOS gives VITA a temporary copy of each photo taken or chosen, and VITA then keeps its own. The temporary one used to stay in the cache; VITA now deletes those each time it opens.
+
+## Deleting everything
+
+Settings › Delete Everything. It explains, offers a backup first, and asks. It cannot be undone; only a backup saved elsewhere brings records back.
+
+| Deleted | Not deleted |
+|---|---|
+| Every value VITA has stored (`vita:`), from any version: Journeys, weight, photo records, food, water, favorites, goals, peptide definitions, routines, doses and answers; and display, unit and layout settings | Backups the person saved or shared. They can still hold everything |
+| Records that are damaged, contradict each other or are from a newer version, and notes about unfinished changes | The original photos in the photo library |
+| Every image in VITA's photo folder, with a record or without | Backups of the whole iPhone, in iCloud or on a computer |
+| Restore journals, and images set aside or staged by a restore | Product pictures iOS may have cached, and anything the food services logged |
+| Backups VITA still holds, and the photo picker's temporary copies | Anything stored by another app or project |
+| Saved food search results | Camera and photo permissions, which are in iOS Settings |
+
+- **VITA says it is done only after looking again** and finding none of it. Until then nothing can be recorded, a screen says it is not finished, and it carries on by itself the next time VITA opens.
+- iOS makes a temporary copy of a backup picked to restore. VITA deletes any it finds. Where it cannot look, which may include Expo Go, it says one may be left.
+- **It is not forensic erasure.** VITA asks iOS to delete files and does not overwrite the storage they were in. A stored value longer than 1,024 characters is a file of its own, and the storage library does not report a failure to delete one. If VITA's storage is otherwise empty, the whole folder is deleted, which covers that. If something other than VITA stored values there too, one could stay behind unseen.
 
 ## What VITA is built to do
 
@@ -64,4 +83,4 @@ Not yet checked: whether a photo chosen from the library keeps its location data
 
 ## If a founder's phone holds real records
 
-Do not delete or reset Expo Go, sign out of it, clear its storage, or test failures on it. Creating a backup only reads, so it is safe to do on that phone. Restoring replaces everything; only do it there with a backup of those same records that has been saved and checked.
+Do not delete or reset Expo Go, sign out of it, clear its storage, or test failures on it. Creating a backup only reads, so it is safe to do on that phone. **Never confirm Delete Everything there.** Opening that screen and choosing Cancel is safe. Restoring replaces everything; only do it there with a backup of those same records that has been saved and checked.

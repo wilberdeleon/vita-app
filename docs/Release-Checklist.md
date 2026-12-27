@@ -11,8 +11,11 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 - [x] Phase 1 storage safety approved by Codex (`be8756b`)
 - [x] Export and restore approved by Codex (`80619a9`), tested with invented data
 - [ ] Export and restore checked on a real iPhone
-- [ ] Interrupted changes settled at launch: built, corrected after Codex's reviews (D1–D6, then D3-A and D3-B) and tested with invented data; needs Codex's verification and a check on a real iPhone
-- [ ] Delete everything; delete photos and Journeys, finished ones included
+- [x] Interrupted changes settled at launch approved by Codex (`03d29ae`), tested with invented data
+- [ ] Interrupted changes checked on a real iPhone
+- [ ] Delete everything: built and tested with invented data; needs Codex's review
+- [ ] Delete everything checked on a real iPhone **that holds no real records**
+- [ ] Delete a Journey, and a finished one's photos and weigh-ins, on their own
 - [ ] The placeholder name in `src/features/auth/AuthProvider.tsx`. Everyone is greeted as the founder
 - [ ] `ios.bundleIdentifier`, an EAS project and an owner. None is set
 - [ ] A signed production build from EAS Build, checked on a real iPhone. None has been made

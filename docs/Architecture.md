@@ -152,11 +152,11 @@ Each such dose is remembered by itself, so clearing or giving another answer doe
 For Phase 2:
 
 - **A damaged AsyncStorage index looks like a new install.** The library keeps all small values in one file and, if it cannot parse that file, starts an empty one. VITA cannot tell this from a first launch.
-- **A restore whose journal is damaged, or was written by a version before journal version 3, leaves VITA locked** on the recovery screen with everything kept. Nothing in the app can settle it yet.
+- **A restore whose journal is damaged, or was written by a version before journal version 3, leaves VITA locked** on the recovery screen with everything kept. Nothing in the app can settle it yet, and Settings, so also Delete Everything, cannot be reached.
 - **Unreadable collections, goals and contested records stay locked** until recovery exists. Trying again helps only if the failure was temporary.
 - **Changes interrupted before VITA kept notes are not found.** What an earlier version left half finished stays as it is, photo files without a record included.
 - **An interrupted change that cannot be settled**, because a record beside it cannot be read or contradicts it, stays as it is and is tried at each launch. The screen shows no list of these.
-- **A damaged note is kept until everything can be deleted**, and nothing in the app can clear it. One about a dose on two days leaves both days unknown, and neither copy can be deleted. One that names no dose VITA ever found keeps restricting days with a dose logged by hand and no answer.
+- **A damaged note is kept until everything is deleted**, and nothing else in the app can clear it. One about a dose on two days leaves both days unknown, and neither copy can be deleted. One that names no dose VITA ever found keeps restricting days with a dose logged by hand and no answer.
 - **A fingerprint shows what an image is, not who put it there.** An image placed by something other than VITA, under the same random name, with exactly the bytes of the picked one and no record, could be taken for the copy if the copy failed without saying the place was taken, or if the note could be neither changed nor deleted. Nothing in VITA does this. The checks and the copy or deletion that follows are also not one step on the device.
 - **An image that cannot be recognized stays, and so does its note**: a copy cut short, or one whose picked image could not be read for a fingerprint. Nothing in the app shows or clears it yet.
 - A half-finished start or move that does not match its note keeps its note and its records. A starting weigh-in like that is not shown.
@@ -164,7 +164,7 @@ For Phase 2:
 - Deleting an administration from its own screen leaves the day's *Taken* answer behind.
 - A genuine Journey started after the phone's clock was set back, by a version before this one, could be mistaken for an older unfinished one. It would be held, not lost.
 - While the app stays open past midnight, new food and water go to the new day, but the screen shows the old one until the app is reopened.
-- Journeys cannot be deleted. `saveJourneys` keeps any stored Journey missing from its list, so deletion needs its own operation.
+- Journeys cannot be deleted. `saveJourneys` keeps any stored Journey missing from its list, so deleting one needs its own operation.
 
 ### Backup and restore
 
@@ -175,11 +175,24 @@ For Phase 2:
 - **Restoring replaces everything and never merges.** Each restore has its own id and folders, `vita-restore/<id>/staged` and `/previous`, so nothing left by an earlier one can be taken for its own. The file is checked in full and its images staged and verified. Then a journal (version 3) records every value and every image checksum there now, and a checksum of the result the restore is meant to leave. It is published (written aside, read back, renamed into place) and validated before anything changes. A value that is listed but cannot be read stops it there. Then images and values are swapped, and the result is verified against the backup. Then a marker, `vita-restore/<id>/done.json`, names the restore and its journal. Last, the journal is deleted and seen to be gone: only then does VITA say it is restored and accept changes again.
 - **Undoing** puts every value and image back from the journal, from wherever the restore got to, and verifies both. A journal is used only if every part checks: version, fields, types, only VITA keys and photo paths, each once, the restore id, and its own checksum. Otherwise it changes nothing.
 - **Unresolved.** While any journal remains, even that of a finished restore, `daily/writeGate.ts` refuses every write to backed-up storage (`writeJson`, `removeKey`, the photo files, and every `exclusive` task), and `RootLayout` shows only `features/settings/RestoreRecovery.tsx`, with no provider mounted. So nothing recorded after a restore is ever behind a journal that could roll back over it. The screen offers only Try Again. There is no way to give up on a restore: that could discard photos that can still be put back, or leave records beside the wrong ones.
-- **At launch** `RootLayout` runs `recoverInterruptedRestore` before any provider mounts, and Try Again does the same. A restore is finished if its marker is valid **or** the phone holds exactly the journal's result, so a lost or damaged marker cannot make it look unfinished; it is only tidied. With no marker and a different result, it is undone. A damaged marker with a different result, or a journal that does not check, changes nothing and stays unresolved. Files no journal needs are then deleted, outgoing backups included.
+- **At launch** `RootLayout` runs `recoverInterruptedRestore` before any provider mounts, and Try Again does the same. A restore is finished if its marker is valid **or** the phone holds exactly the journal's result, so a lost or damaged marker cannot make it look unfinished; it is only tidied. With no marker and a different result, it is undone. A damaged marker with a different result, or a journal that does not check, changes nothing and stays unresolved. Files no journal needs are then deleted, outgoing backups and the photo picker's copies included. A deletion that is unfinished comes before all of this (below).
 - While a backup is made or restored, `withEverythingPaused` closes the gate in two steps. First new `exclusive` tasks are refused and those admitted finish; then every other write is refused and those running finish. Afterwards `forgetSession` clears what VITA remembered about half-finished changes, and `reloadEverything` mounts every provider again.
 - `files.ts` is the only code that touches the phone's files. It deletes a picked backup only inside VITA's own `tmp/` or cache folder, and retries one it could not delete. Tests use an in-memory stand-in (`src/__tests__/backupHarness.ts`) and a stand-in for `expo-file-system` (`lib/backup/__tests__/deviceFiles.test.ts`). `backupRecovery.test.tsx` closes the app, or fails a step, before every file and storage call a restore and its undo make. `backupFinality.test.tsx` covers valid, damaged and missing markers. In Expo's file API `move`, `copy`, `write`, `text`, `base64`, `digest` and `readBytes` return promises and must be awaited; `delete`, `create` and `open` do not.
 
-A new kind of stored data under `vita:v1:` is included automatically. A file stored anywhere other than `journey-photos` is not: add it to `files.ts` and the format.
+A new kind of stored data under `vita:v1:` is included automatically. A file stored anywhere other than `journey-photos` is not: add it to `files.ts`, to `OWNED_FOLDERS` so it can be deleted, and to the format.
+
+### Deleting everything
+
+`src/lib/backup/deletion.ts`, used by Settings › Delete Everything. What it covers is in [Privacy and Data](Privacy-and-Data.md).
+
+- **By place, not by record.** It deletes every key that starts with `vita:` and the whole of each folder in `OWNED_FOLDERS`, because what is hidden, damaged or left over is on no list.
+- **Order.** Everything else is paused as for a restore. Then the request, `Documents/vita-deletion.json`, is written aside, read back and renamed into place; it is outside all that is deleted and holds nothing about the person. If it cannot be stored, nothing is deleted. Then each part is deleted, one failing not stopping the others. Then each is looked for again. Only when none is found is the request deleted, and only when that is seen to be gone does VITA say so, clear what it remembers and accept changes.
+- **The list of keys is not enough.** On iOS, AsyncStorage answers from memory, and a failed write of its index leaves the old values on disk while the list looks clean; removing them again writes nothing. So the index is written once more (`vita:deletion-check`), or, if no other value is stored there, the whole storage folder is deleted.
+- **While it is unfinished** (`deletionState` in `daily/writeGate.ts`) every write, `exclusive` task, backup and restore is refused, and `RootLayout` shows only `DeletionProgress`, with no provider mounted.
+- **At launch** `resumeDeletion` runs before `recoverInterruptedRestore`, which itself does nothing while a deletion is unfinished. So neither a journal nor a note can bring anything back. A request that is damaged deletes nothing: the person is asked. If VITA cannot look for one, it opens nothing and only offers to look again.
+- **Work that is not paused** compares `sessionEra` before storing anything: a food search waiting for its answer, or a backup being checked, must not store what belongs to records that are gone. The food cache's writes go through the gate too.
+
+`src/__tests__/deletion.test.ts` closes the app before and after every file and storage call, and again during the next launch, and makes each call fail, or work and report failure. `deletionScreen.test.tsx` drives the screens.
 
 ## Rules worth knowing
 
