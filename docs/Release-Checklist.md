@@ -13,7 +13,7 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 - [ ] Export and restore checked on a real iPhone
 - [x] Interrupted changes settled at launch approved by Codex (`03d29ae`), tested with invented data
 - [ ] Interrupted changes checked on a real iPhone
-- [ ] Delete everything: built and tested with invented data; Codex's findings P1–P5 corrected; needs its verification
+- [ ] Delete everything: built and tested with invented data; P1, P3, P4 and P5 approved by Codex; P2-A corrected, needs its verification
 - [ ] **Required:** someone locked in a restore that cannot be settled can delete everything from that screen, separately confirmed, and VITA opens only once that is verified
 - [ ] Delete everything checked on a real iPhone **that holds no real records**
 - [ ] Delete a Journey, and a finished one's photos and weigh-ins, on their own
