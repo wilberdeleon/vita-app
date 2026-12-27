@@ -118,7 +118,7 @@ Each such dose is remembered by itself, so clearing or giving another answer doe
 | Mark taken, Clear, Undo of a clear | A dose left without its answer gets that answer. **A dose is never deleted**, so a half-done clear is put back, not completed |
 | Move an administration | It stays on the day it came from. Only the copy the move wrote is removed, if both are still exactly as noted |
 | Start a Journey | The Journey is stored, if its weigh-in is exactly as noted, none is active or held, and none is newer |
-| Add a photo | If it has no record, and its note says its place was empty before the copy, its copy is deleted and the person is asked to add it again |
+| Add a photo | If it has no record, its copy is deleted if it can be recognized (below), and the person is asked to add it again |
 | Delete a photo | If the image is gone, so is its record. If the image is there, nothing had been deleted and the photo stays |
 | Add a custom peptide, then its routine | Nothing changes by itself. Adding the same one again uses the one already stored |
 
@@ -126,7 +126,8 @@ Each such dose is remembered by itself, so clearing or giving another answer doe
 - If the note cannot be stored, the change is refused before anything is written. If a finished change's note cannot be deleted, it stays finished, but no further change to those records is accepted until the note is gone. So a note never describes something newer records have overtaken.
 - **An id or a file name never proves whose a record or file is.** Only a record that is the same in everything stored, unknown fields included (`sameStored`), is VITA's own to remove or replace, and it is compared again inside the write that does it. `sameRecord` cannot see unknown fields, so it may not decide this.
 - **"Could not be told" is an answer of its own.** A file check that fails counts neither as there nor as gone: the note stays, and the person is told VITA can't tell. A note that could not be checked at launch is tried again by the next task; until it was, no custom peptide can be added, as it may be the same one.
-- A photo is never copied to a place that is taken, and what is there is never deleted.
+- **An image without a record is deleted only if it can be recognized as the copy.** Neither its name, nor a note, nor that its place was empty before the copy is enough. Every cleanup of a failed or interrupted photo, at once, before the next change or at launch, is `clearCopy` in `PhotosProvider`. Each time it checks that no record, shown or held, may mean the image, and that its SHA-256 is that of the picked image, which the note recorded before the copy. Otherwise the image and its note stay. Notes written before notes held a fingerprint delete nothing.
+- VITA does not copy a photo to a place where it sees an image, and a photo may not use the id of one whose note is still there. If the copy finds its place taken after all, the note is rewritten without the fingerprint before it is deleted, so it can claim nothing if it stays.
 - Each custom peptide without its routine keeps its own note until its own routine exists.
 - A note that is damaged, or from a newer version, is moved to `unfinished-damaged:` and authorizes nothing. **It still protects.** If it names a stored dose that its day's answer does not account for, that routine's day is *unknown* at every launch, so it offers no Taken or Skipped, until the person deletes that dose. If it names no dose that was ever found, any unaccounted dose may be the one, so days with one are unknown for that dose's routine; days without one are not affected. A dose is never matched by what it looks like.
 - `RootLayout` tells the person whatever was put right.
@@ -156,6 +157,8 @@ For Phase 2:
 - **Changes interrupted before VITA kept notes are not found.** What an earlier version left half finished stays as it is, photo files without a record included.
 - **An interrupted change that cannot be settled**, because a record beside it cannot be read or contradicts it, stays as it is and is tried at each launch. The screen shows no list of these.
 - **A damaged note is kept until everything can be deleted**, and nothing in the app can clear it. One about a dose on two days leaves both days unknown, and neither copy can be deleted. One that names no dose VITA ever found keeps restricting days with a dose logged by hand and no answer.
+- **A fingerprint shows what an image is, not who put it there.** An image placed by something other than VITA, under the same random name, with exactly the bytes of the picked one and no record, could be taken for the copy if the copy failed without saying the place was taken, or if the note could be neither changed nor deleted. Nothing in VITA does this. The checks and the copy or deletion that follows are also not one step on the device.
+- **An image that cannot be recognized stays, and so does its note**: a copy cut short, or one whose picked image could not be read for a fingerprint. Nothing in the app shows or clears it yet.
 - A half-finished start or move that does not match its note keeps its note and its records. A starting weigh-in like that is not shown.
 - **The `seen` rule covers doses and routine days only.** Food, water, weigh-ins, photos and routine setup cannot lose another record, but an edit from an out-of-date copy would replace a newer edit of the same one. The app mounts one copy of each provider.
 - Deleting an administration from its own screen leaves the day's *Taken* answer behind.
