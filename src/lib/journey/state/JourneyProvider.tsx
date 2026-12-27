@@ -45,11 +45,11 @@ import {
   SaveFailedError,
   UnfinishedError,
   createSafeList,
-  exclusive,
   failureMessage,
   rememberForSession,
   undoAndThrow,
 } from '../../daily/safeList';
+import { useSession } from '../../daily/useSession';
 import { isRecord } from '../../daily/guards';
 import { parseStored, sameStored } from '../../daily/storage';
 import { createNotes, tellPerson } from '../../daily/unfinished';
@@ -130,6 +130,7 @@ const notes = createNotes<{ first: WeightEntry; journey: Journey }>('journey', (
 
 export function JourneyProvider({ children, repository = asyncStorageJourneyRepository, today = todayLogDate }: Props) {
   const weight = useWeight();
+  const session = useSession();
   const [status, setStatus] = useState<'loading' | 'ready'>('loading');
   const [journeys, setJourneys] = useState<Journey[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -158,7 +159,7 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
   /** Every task here, so an interrupted start is settled before anything else happens. */
   const run = useCallback(
     <R,>(task: () => Promise<R>, settled: (ready: Promise<void>) => Promise<void> = (ready) => ready): Promise<R> =>
-      exclusive(JOURNEY_RECORDS, async () => {
+      session.exclusive(JOURNEY_RECORDS, async () => {
         const ready = notes.ready(async ({ first, journey }) => {
           const current = await list.loadNow();
           // Saved after all. Whatever has happened to it since, it was started.
@@ -184,7 +185,7 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
         await settled(ready);
         return task();
       }),
-    [list, readStoredEntries],
+    [session, list, readStoredEntries],
   );
 
   /** Shows what is stored, if that is known. */

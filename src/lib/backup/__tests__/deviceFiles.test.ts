@@ -5,6 +5,8 @@
  */
 
 const mockDisk = new Map<string, Uint8Array | 'dir'>();
+/** What the system picker hands over, and whether VITA can then take it. */
+const mockPick: { uri: string | null; fails: boolean } = { uri: null, fails: false };
 /** What a file's `move` waits for, or fails with, around the moment it lands. */
 const mockMove = { before: async () => {}, after: async () => {} };
 
@@ -76,6 +78,7 @@ jest.mock('expo-file-system', () => {
     }
     // An AsyncFunction in Expo's iOS source: nothing has moved when it returns.
     async move(destination: File) {
+      if (mockPick.fails) throw new Error('move failed');
       await mockMove.before();
       // As on iOS: a file is never moved onto one that exists.
       if (mockDisk.has(destination.uri)) throw new Error('destination exists');
@@ -83,6 +86,13 @@ jest.mock('expo-file-system', () => {
       mockDisk.delete(this.uri);
       this.uri = destination.uri;
       await mockMove.after();
+    }
+    async copy(destination: File) {
+      if (mockPick.fails) throw new Error('copy failed');
+      mockDisk.set(destination.uri, mockDisk.get(this.uri)!);
+    }
+    static async pickFileAsync() {
+      return mockPick.uri === null ? { canceled: true, result: null } : { canceled: false, result: new File(mockPick.uri) };
     }
     async write(content: string, options: { encoding?: string; append?: boolean } = {}) {
       const bytes = options.encoding === 'base64' ? Uint8Array.from(Buffer.from(content, 'base64')) : Uint8Array.from(Buffer.from(content, 'utf8'));
@@ -121,7 +131,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { checkBackup, createBackup, restoreBackup } from '../backup';
 import { deleteEverything, resumeDeletion } from '../deletion';
-import { deviceBackupFiles as files, previousFolder, stagedFolder } from '../files';
+import { deviceBackupFiles as files, discardPickedBackup, pickBackupFile, previousFolder, stagedFolder } from '../files';
 import { MAX_LINE_CHARS } from '../format';
 
 const photo = (seed: number, size: number) => Uint8Array.from({ length: size }, (_, i) => (i * 13 + seed) % 256);
@@ -142,7 +152,7 @@ it('round-trips records and images larger than one read, through the real file c
   await AsyncStorage.setItem('vita:v1:journey:weight', JSON.stringify([{ id: 'w', note: 'Ça — ✓ 体重' }]));
 
   const made = await createBackup(files, '1.0.0');
-  expect(made.uri).toMatch(/^file:\/\/\/app\/Library\/Caches\/vita-backup\/VITA backup .*\.vitabackup$/);
+  expect(made.uri).toMatch(/^file:\/\/\/app\/Library\/Caches\/vita-backup\/[a-z0-9]{12,40}\/VITA backup .*\.vitabackup$/);
   // Plain ASCII, whatever the records say.
   expect([...(mockDisk.get(made.uri) as Uint8Array)].every((byte) => byte < 128)).toBe(true);
 
@@ -287,7 +297,8 @@ describe('deleting everything', () => {
     'file:///app/Documents/vita-restore/Not An Operation/x.jpg',
     'file:///app/Library/Caches/vita-backup/VITA backup 2026-01-01 0000.vitabackup',
     'file:///app/Library/Caches/ImagePicker/9F.jpg',
-    'file:///app/tmp/com.vita-Inbox/VITA backup.vitabackup',
+    'file:///app/Library/Caches/vita-chosen/abc/chosen',
+    'file:///app/Library/Caches/vita-chosen/abc/renamed to anything.zip',
   ];
   const OTHERS = [
     'file:///app/Documents/mine.pdf',
@@ -295,6 +306,8 @@ describe('deleting everything', () => {
     'file:///app/Documents/My backup.vitabackup',
     'file:///app/Library/Caches/com.apple.something/data',
     'file:///app/tmp/com.vita-Inbox/holiday.jpg',
+    'file:///app/tmp/host.exp.Exponent-Inbox/another project.vitabackup',
+    'file:///app/Library/Caches/another-project/theirs.vitabackup',
     'file:///app/tmp/elsewhere/VITA backup.vitabackup',
     'file:///private/iCloud/VITA backup.vitabackup',
   ];
@@ -351,5 +364,97 @@ describe('deleting everything', () => {
     mockDisk.delete = remove;
     expect(await resumeDeletion(files)).toBe('deleted');
     expect(paths()).toEqual([]);
+  });
+});
+
+describe('copies of a backup that iOS makes', () => {
+  const INBOX = 'file:///app/tmp/host.exp.Exponent-Inbox';
+  const CHOSEN = 'file:///app/Library/Caches/vita-chosen/';
+  const bytes = (text: string) => Uint8Array.from(Buffer.from(text, 'utf8'));
+  const BACKUP = bytes('{"t":"vita-backup","v":2,"createdAt":"2026-12-01T00:00:00.000Z","app":"1.0.0"}\n');
+  const filesNow = () => [...mockDisk].filter(([, value]) => value !== 'dir').map(([path]) => path).sort();
+  beforeEach(() => {
+    for (const path of ['file:///app/tmp', INBOX]) mockDisk.set(path, 'dir');
+    mockPick.fails = false;
+  });
+  afterEach(() => {
+    mockPick.fails = false;
+  });
+
+  it('is VITA’s own from the moment it is chosen, whatever it is called, and goes with everything else', async () => {
+    mockDisk.set(`${INBOX}/theirs.vitabackup`, bytes('another project’s'));
+    for (const name of ['VITA backup.vitabackup', 'renamed.txt', 'no extension']) {
+      mockDisk.set(`${INBOX}/${name}`, BACKUP);
+      mockPick.uri = `${INBOX}/${name}`;
+      const chosen = (await pickBackupFile())!;
+      expect(chosen.startsWith(CHOSEN)).toBe(true);
+      expect(mockDisk.get(chosen)).toEqual(BACKUP);
+      expect(mockDisk.has(mockPick.uri)).toBe(false);
+    }
+    expect(await deleteEverything(files)).toBe('deleted');
+    expect(filesNow()).toEqual([`${INBOX}/theirs.vitabackup`]);
+    expect(mockDisk.get(`${INBOX}/theirs.vitabackup`)).toEqual(bytes('another project’s'));
+  });
+
+  it.each(['mine.vitabackup', 'renamed.zip'])('one found there is reported, not deleted: %s', async (name) => {
+    mockDisk.set(`${INBOX}/${name}`, BACKUP);
+    expect(await deleteEverything(files)).toBe('copies-left');
+    expect(mockDisk.get(`${INBOX}/${name}`)).toEqual(BACKUP);
+  });
+
+  it('says it cannot tell when one there cannot be read', async () => {
+    mockDisk.set(`${INBOX}/locked`, null as never);
+    const get = mockDisk.get.bind(mockDisk);
+    mockDisk.get = (path) => {
+      if (path === `${INBOX}/locked`) return undefined;
+      return get(path);
+    };
+    expect(await deleteEverything(files)).toBe('copies-unknown');
+    mockDisk.get = get;
+  });
+
+  it('leaves nothing behind when it cannot be taken, and never touches an original', async () => {
+    mockDisk.set(`${INBOX}/a.vitabackup`, BACKUP);
+    mockPick.uri = `${INBOX}/a.vitabackup`;
+    mockPick.fails = true;
+    await expect(pickBackupFile()).rejects.toThrow();
+    expect(filesNow()).toEqual([]);
+    const original = 'file:///private/iCloud/a.vitabackup';
+    mockDisk.set(original, BACKUP);
+    mockPick.uri = original;
+    await expect(pickBackupFile()).rejects.toThrow();
+    mockPick.fails = false;
+    await discardPickedBackup((await pickBackupFile())!);
+    await discardPickedBackup(original);
+    expect(filesNow()).toEqual([original]);
+  });
+
+  it('one chosen before everything was deleted, but handed over after, is not kept', async () => {
+    mockDisk.set(`${INBOX}/a.vitabackup`, BACKUP);
+    mockPick.uri = `${INBOX}/a.vitabackup`;
+    const picking = pickBackupFile();
+    const refused = expect(picking).rejects.toThrow();
+    const { forgetSession } = jest.requireActual('../../daily/safeList');
+    forgetSession();
+    await refused;
+    expect(filesNow()).toEqual([]);
+  });
+
+  it('a late cleanup of one never touches the next, though both had the same name', async () => {
+    mockPick.uri = `${INBOX}/same.vitabackup`;
+    mockDisk.set(mockPick.uri, BACKUP);
+    const first = (await pickBackupFile())!;
+    mockDisk.set(mockPick.uri, BACKUP);
+    const second = (await pickBackupFile())!;
+    await discardPickedBackup(first);
+    await discardPickedBackup(first);
+    expect(filesNow()).toEqual([second]);
+
+    const at = new Date(2026, 0, 1);
+    const old = await createBackup(files, '1.0.0', at);
+    const made = await createBackup(files, '1.0.0', at);
+    expect(made.name).toBe(old.name);
+    await files.discardBackup(old.uri);
+    expect(mockDisk.has(made.uri)).toBe(true);
   });
 });

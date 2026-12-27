@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readPreference, writeJson } from '../daily/storage';
+import { useSession } from '../daily/useSession';
 
 /** A value, or a function of the current one — `useState`'s own shape. */
 export type PrefsUpdate<T> = T | ((current: T) => T);
@@ -51,6 +52,7 @@ export function usePersistedPrefs<T>(
   normalize: (stored: unknown) => T,
   fallback: T,
 ): PersistedPrefs<T> {
+  const session = useSession();
   const [value, setValueState] = useState<T>(fallback);
   const [isLoading, setLoading] = useState(true);
 
@@ -99,13 +101,13 @@ export function usePersistedPrefs<T>(
       setValueState(next);
       void (async () => {
         try {
-          await writeJson(key, next);
+          await session.write(() => writeJson(key, next));
         } catch (error) {
           if (__DEV__) console.warn(`[prefs] could not save ${key}`, error);
         }
       })();
     },
-    [key],
+    [session, key],
   );
 
   return { value, isLoading, setValue };

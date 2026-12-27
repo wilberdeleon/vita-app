@@ -66,12 +66,11 @@ async function populated(): Promise<MemoryFiles> {
   files.markers.set('bbbbbbbbbbbbbb', 'damaged');
   files.journal = '{"previous":[["vita:v1:journey:weight","[old]"]]';
   for (const folder of OWNED_FOLDERS) files.stray.set(folder, new Set(['unknown.bin']));
-  files.pickedBackups.add('tmp/x-Inbox/VITA.vitabackup');
   files.backups.set(EXTERNAL, 'someone’s own copy');
   return files;
 }
 
-type Disk = { storage: Record<string, string>; files: Pick<MemoryFiles, 'folders' | 'journal' | 'markers' | 'stray' | 'deletion' | 'pickedBackups' | 'backups'> };
+type Disk = { storage: Record<string, string>; files: Pick<MemoryFiles, 'folders' | 'journal' | 'markers' | 'stray' | 'deletion' | 'otherCopies' | 'backups'> };
 const STORAGE = ['getAllKeys', 'multiRemove', 'setItem', 'removeItem', 'clear'] as const;
 const working = Object.fromEntries(
   [...STORAGE, 'multiGet', 'multiSet'].map((name) => [name, (AsyncStorage[name as 'clear'] as jest.Mock).getMockImplementation()!]),
@@ -81,10 +80,10 @@ const repair = () => STORAGE.forEach((name) => (AsyncStorage[name] as jest.Mock)
 /** All that would still be there if VITA closed now. */
 async function onDisk(files: MemoryFiles): Promise<Disk> {
   const keys = (await working.getAllKeys()) as string[];
-  const { folders, journal, markers, stray, deletion, pickedBackups, backups } = files;
+  const { folders, journal, markers, stray, deletion, otherCopies, backups } = files;
   return {
     storage: Object.fromEntries((await working.multiGet([...keys].sort())) as [string, string][]),
-    files: structuredClone({ folders, journal, markers, stray, deletion, pickedBackups, backups }),
+    files: structuredClone({ folders, journal, markers, stray, deletion, otherCopies, backups }),
   };
 }
 
@@ -127,7 +126,7 @@ async function expectAllGone(files: MemoryFiles) {
     markers: new Map(),
     stray: new Map(),
     deletion: null,
-    pickedBackups: disk.files.pickedBackups,
+    otherCopies: disk.files.otherCopies,
     backups: new Map([[EXTERNAL, 'someone’s own copy']]),
   });
   expect(deletionState()).toBeNull();
@@ -150,7 +149,6 @@ it('deletes every value and file of VITA’s, seen or not, and nothing else', as
   const files = await populated();
   expect(await deleteEverything(files)).toBe('deleted');
   await expectAllGone(files);
-  expect(files.pickedBackups.size).toBe(0);
   expect(isRestoreUnresolved()).toBe(false);
 });
 
@@ -159,7 +157,7 @@ it('stores the request before deleting anything, and takes it away last', async 
   const order: string[] = [];
   instrument(files, (_n, call, name) => (order.push(name), call()));
   await deleteEverything(files);
-  expect(order.indexOf('publishDeletion')).toBeLessThan(order.findIndex((name) => ['clearOwned', 'multiRemove', 'clearPickedBackups'].includes(name)));
+  expect(order.indexOf('publishDeletion')).toBeLessThan(order.findIndex((name) => ['clearOwned', 'multiRemove', 'otherBackupCopies'].includes(name)));
   expect(order.slice(-2)).toEqual(['removeDeletion', 'readDeletion']);
 });
 
@@ -274,7 +272,7 @@ describe('when a call fails', () => {
           } else if (outcome === 'unresolved') {
             expect(deletionState()).toBe('unfinished');
             await expect(writeJson('vita:v1:journey:weight', [])).rejects.toBeInstanceOf(RefusedError);
-            expect(['deleted', 'copies-left']).toContain(await deleteEverything(files));
+            expect(['deleted', 'copies-unknown']).toContain(await deleteEverything(files));
             await expectAllGone(files);
           } else {
             await expectAllGone(files);
@@ -301,9 +299,12 @@ describe('when a call fails', () => {
     expect(files.deletion).toBe(REQUEST);
   });
 
-  it('says so when a picked backup could not be checked for', async () => {
+  it('says so when iOS’s own copies of a backup could not be looked for, or one is there', async () => {
     const files = await populated();
-    files.fail('clearPickedBackups');
+    files.fail('otherBackupCopies', 1, 1);
+    expect(await deleteEverything(files)).toBe('copies-unknown');
+    await expectAllGone(files);
+    files.otherCopies = 'left';
     expect(await deleteEverything(files)).toBe('copies-left');
     await expectAllGone(files);
   });
@@ -338,10 +339,9 @@ describe('over an index on disk that lags behind memory', () => {
       state.memory[key] = value;
       write();
     });
+    // The storage may not be only VITA's, whatever the list says.
     set('clear', () => {
-      state.memory = {};
-      if (state.failing-- > 0) throw new Error('disk full');
-      state.disk = {};
+      throw new Error('never');
     });
     return state;
   }

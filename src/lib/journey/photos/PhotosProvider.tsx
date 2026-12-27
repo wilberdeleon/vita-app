@@ -58,9 +58,9 @@ import {
   RefusedError,
   SaveFailedError,
   createSafeList,
-  exclusive,
   failureMessage,
 } from '../../daily/safeList';
+import { useSession } from '../../daily/useSession';
 import { RecordConflictError, asStored, parseStored, sameStored } from '../../daily/storage';
 import { createNotes, tellPerson } from '../../daily/unfinished';
 import { isRecord } from '../../daily/guards';
@@ -133,6 +133,7 @@ const mayMean = (photo: ProgressPhoto) => (other: unknown) =>
 
 export function PhotosProvider({ children, repository = asyncStoragePhotoRepository, files = documentPhotoFileStore }: Props) {
   const { findStoredJourney } = useJourneys();
+  const session = useSession();
   const [status, setStatus] = useState<'loading' | 'ready'>('loading');
   const [photos, setPhotos] = useState<ProgressPhoto[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -171,7 +172,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
   /** Every task here, so an interrupted change is settled before anything else happens. */
   const run = useCallback(
     <R,>(task: () => Promise<R>, settled: (ready: Promise<void>) => Promise<void> = (ready) => ready): Promise<R> =>
-      exclusive(JOURNEY_RECORDS, async () => {
+      session.exclusive(JOURNEY_RECORDS, async () => {
         const ready = notes.ready(async (note) => {
           const { kind, photo } = note;
           const current = await list.loadNow();
@@ -192,7 +193,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
         await settled(ready);
         return task();
       }),
-    [list, files, clearCopy],
+    [session, list, files, clearCopy],
   );
 
   const reload = useCallback(async () => {

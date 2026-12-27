@@ -65,12 +65,16 @@ export {
   exclusive,
   failureMessage,
   forgetSession,
+  openSession,
   rememberForSession,
   sessionEra,
   withEverythingPaused,
   undoAndThrow,
   type SafeList,
+  type Session,
 } from './safeList';
+
+export { useSession } from './useSession';
 
 export {
   createDayKeyedStore,

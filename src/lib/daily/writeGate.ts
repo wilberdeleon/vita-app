@@ -92,9 +92,17 @@ export async function closeForRestore(drainTasks: () => Promise<unknown>): Promi
   await Promise.all([...inFlight]);
 }
 
+const reopening: (() => void)[] = [];
+
+/** Runs `then` in the same step as the gate opens. The app must not come back while the work that closed it still runs. */
+export function onReopen(then: () => void) {
+  reopening.push(then);
+}
+
 export function reopenAfterRestore() {
   closing = false;
   closed = false;
+  reopening.splice(0).forEach((then) => then());
 }
 
 /** Set while a restore's journal still decides what the records should be. */

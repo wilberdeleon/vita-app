@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
 import { Button, Screen } from '../../components/ui';
 import { deviceBackupFiles, recoverInterruptedRestore, reloadEverything, type BackupFiles } from '../../lib/backup';
+import { useSession } from '../../lib/daily';
 import { spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeProvider';
 
@@ -15,19 +16,25 @@ import { useTheme } from '../../theme/ThemeProvider';
  */
 export function RestoreRecovery({ files = deviceBackupFiles }: { files?: BackupFiles }) {
   const { surfaces } = useTheme();
+  const session = useSession();
+  /** Set at once, unlike `busy`: two presses can come before the screen is drawn again. */
+  const trying = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   const retry = async () => {
+    if (trying.current) return;
+    trying.current = true;
     setBusy(true);
     setMessage(null);
-    const outcome = await recoverInterruptedRestore(files).catch(() => 'unresolved' as const);
+    const outcome = await recoverInterruptedRestore(files, session).catch(() => 'unresolved' as const);
     setBusy(false);
     if (outcome === 'unchanged') {
       Alert.alert('Restore undone', 'Your records and photos are back exactly as they were before the restore started.');
     } else if (outcome === 'restored') {
       Alert.alert('Backup restored', 'VITA now holds exactly what the backup holds.');
     } else if (outcome === 'unresolved' || outcome === 'untrusted') {
+      trying.current = false;
       setMessage(
         outcome === 'untrusted'
           ? "VITA can't use what it recorded about the restore, so it hasn't changed anything. Everything has been kept."

@@ -21,6 +21,7 @@ import {
 import { todayLogDate, type LogDate } from '../../daily/dates';
 import { dayKey } from '../../daily/keys';
 import { RefusedError, SOME_HELD, createSafeList, failureMessage, type SafeList } from '../../daily/safeList';
+import { useSession } from '../../daily/useSession';
 import { useDayRollover } from '../../daily/useDayRollover';
 import { asyncStorageWaterRepository } from '../data/asyncStorageRepository';
 import { WATER_DOMAIN, WaterKeys } from '../data/keys';
@@ -145,6 +146,7 @@ function requireEntry(entries: readonly WaterEntry[], id: string) {
 }
 
 export function WaterProvider({ children, repository = asyncStorageWaterRepository }: Props) {
+  const session = useSession();
   const [state, dispatch] = useReducer(reducer, {
     status: 'loading',
     logDate: todayLogDate(),
@@ -348,7 +350,7 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
       // never rewrites a drink the user recorded in ounces.
       const next: WaterPreferences = { ...preferencesRef.current, unit };
       try {
-        await repository.savePreferences(next);
+        await session.write(() => repository.savePreferences(next));
         preferencesRef.current = next;
         dispatch({ type: 'setPreferences', preferences: next });
         return true;
@@ -356,7 +358,7 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
         return fail("We couldn't save your unit preference.");
       }
     },
-    [repository, fail],
+    [session, repository, fail],
   );
 
   const selectDate = useCallback(

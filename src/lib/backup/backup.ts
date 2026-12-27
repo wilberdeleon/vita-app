@@ -42,9 +42,17 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { forgetSession, sessionEra, withEverythingPaused } from '../daily/safeList';
+import { forgetSession, onceEverythingPaused, openSession, sessionEra, withEverythingPaused, type Session } from '../daily/safeList';
 import { NAMESPACE } from '../daily/keys';
-import { deletionState, guardWrite, setRestoreUnresolved } from '../daily/writeGate';
+import {
+  RefusedError,
+  deletionState,
+  guardWrite,
+  isRestoreUnresolved,
+  onReopen,
+  setRestoreUnresolved,
+  writeRefusal,
+} from '../daily/writeGate';
 import {
   BACKUP_EXTENSION,
   BACKUP_FORMAT,
@@ -70,7 +78,7 @@ import {
   readItem,
   sha256,
 } from './format';
-import { OPERATION_ID, previousFolder, stagedFolder, type BackupFiles } from './files';
+import { OPERATION_ID, newOperationId, previousFolder, stagedFolder, type BackupFiles } from './files';
 
 /* ── what a set of records holds ──────────────────────────────────────── */
 
@@ -252,6 +260,8 @@ export function createBackup(files: BackupFiles, app: string, now = new Date()):
 export type CheckedBackup = {
   /** This restore's id: its staged images, and later its journal, belong to it. */
   id: string;
+  /** The `sessionEra` it was chosen and checked in. It may replace only what was there then. */
+  era: number;
   createdAt: string;
   app: string;
   values: Map<string, string>;
@@ -262,12 +272,10 @@ export type CheckedBackup = {
 const UNREADABLE_FILE = "VITA couldn't read this file. Nothing was changed.";
 const NO_SPACE_TO_CHECK = "There isn't enough free space on this iPhone to check this backup. Nothing was changed.";
 
-function newOperationId(): string {
-  const random = () => Math.floor(Math.random() * 36 ** 6).toString(36).padStart(6, '0');
-  return `${Date.now().toString(36)}${random()}${random()}`;
-}
-
 export async function checkBackup(files: BackupFiles, uri: string): Promise<CheckedBackup> {
+  // What it stages would be cleaned up with what is being settled now.
+  const refusal = writeRefusal();
+  if (refusal) throw new RefusedError(refusal);
   const id = newOperationId();
   const staged = stagedFolder(id);
   const era = sessionEra();
@@ -322,7 +330,7 @@ export async function checkBackup(files: BackupFiles, uri: string): Promise<Chec
         photos.set(item.f, item.h);
       }
     }
-    return { id, createdAt: header.createdAt, app: header.app, values, photos, summary: summarize(values, [...photos.keys()]) };
+    return { id, era, createdAt: header.createdAt, app: header.app, values, photos, summary: summarize(values, [...photos.keys()]) };
   } catch (error) {
     await files.removeOperation(id).catch(() => undefined);
     if (error instanceof InvalidBackupError) throw error;
@@ -551,7 +559,8 @@ type Settled = 'none' | 'restored' | 'unchanged' | 'unresolved' | 'untrusted';
 
 /**
  * Settles whatever journal is there. Every journal left behind leaves VITA
- * unresolved.
+ * unresolved. If none is, that is for the caller to say, once all else it does
+ * is done: from then on the app is open.
  *
  * - Its marker is valid, or the phone holds exactly its result: finished, so
  *   it is only closed.
@@ -564,10 +573,7 @@ type Settled = 'none' | 'restored' | 'unchanged' | 'unresolved' | 'untrusted';
 async function settleJournal(files: BackupFiles, mayPutBack: boolean): Promise<Settled> {
   try {
     const text = await files.readJournal();
-    if (text === null) {
-      setRestoreUnresolved(false);
-      return 'none';
-    }
+    if (text === null) return 'none';
     const journal = readJournal(text);
     if (!journal) {
       setRestoreUnresolved(true);
@@ -577,14 +583,12 @@ async function settleJournal(files: BackupFiles, mayPutBack: boolean): Promise<S
     if (marker === markerText(journal) || (await holdsResult(files, journal))) {
       if (await close(files, journal)) {
         forgetSession();
-        setRestoreUnresolved(false);
         return 'restored';
       }
     } else if (marker !== null) {
       setRestoreUnresolved(true);
       return 'untrusted';
     } else if (mayPutBack && (await putBack(files, journal)) && (await close(files, journal))) {
-      setRestoreUnresolved(false);
       return 'unchanged';
     }
   } catch {
@@ -596,6 +600,10 @@ async function settleJournal(files: BackupFiles, mayPutBack: boolean): Promise<S
 
 export function restoreBackup(files: BackupFiles, backup: CheckedBackup): Promise<RestoreOutcome> {
   return withEverythingPaused(async () => {
+    // It was chosen to replace records that are gone. What is here now came after, and nobody agreed to replace that.
+    if (backup.era !== sessionEra()) {
+      throw new RefusedError('Everything in VITA was deleted or replaced since this backup was checked. Nothing was changed. Choose the backup again to restore it.');
+    }
     // No journal should exist while changes are allowed. If one does, only a
     // finished restore is closed; otherwise VITA stops, rather than put back
     // over what was saved since.
@@ -673,22 +681,30 @@ export type RecoveryOutcome = RestoreOutcome | 'untrusted';
 /**
  * Before any record is read: settles a restore that never finished, and
  * deletes files no restore needs any more. Also from the recovery screen's
- * Try Again.
+ * Try Again, whose press counts only while `asked` lasts.
+ *
+ * Everything stays paused until the cleanup is over too. It deletes whole
+ * folders, which the app would by then be putting new files in.
  */
-export async function recoverInterruptedRestore(files: BackupFiles): Promise<RecoveryOutcome | null> {
-  // Its journal could bring back what is being deleted.
-  if (deletionState()) return 'unresolved';
-  try {
-    const settled = await settleJournal(files, true);
-    if (settled !== 'unresolved' && settled !== 'untrusted') {
+export function recoverInterruptedRestore(files: BackupFiles, asked: Session = openSession()): Promise<RecoveryOutcome | null> {
+  return onceEverythingPaused(async () => {
+    asked.check();
+    // Its journal could bring back what is being deleted.
+    if (deletionState()) return 'unresolved';
+    try {
+      const settled = await settleJournal(files, true);
+      if (settled === 'unresolved' || settled === 'untrusted') return settled;
       await tidyOperations(files);
       await files.clearOutgoing().catch(() => undefined);
       // VITA has its own copy of every photo it saved, and nothing is being picked now.
-      await files.clearOwned('picked').catch(() => undefined);
+      for (const folder of ['picked', 'chosen'] as const) await files.clearOwned(folder).catch(() => undefined);
+      // What the app held before is of records that may have been put back since.
+      if (isRestoreUnresolved()) forgetSession();
+      onReopen(() => setRestoreUnresolved(false));
+      return settled === 'none' ? null : settled;
+    } catch {
+      setRestoreUnresolved(true);
+      return 'unresolved';
     }
-    return settled === 'none' ? null : settled;
-  } catch {
-    setRestoreUnresolved(true);
-    return 'unresolved';
-  }
+  });
 }

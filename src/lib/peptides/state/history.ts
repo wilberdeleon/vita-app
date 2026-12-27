@@ -70,7 +70,7 @@ import {
   SaveFailedError,
   UnfinishedError,
   createSafeList,
-  exclusive,
+  openSession,
   rememberForSession,
   undoAndThrow,
   type SafeList,
@@ -227,6 +227,7 @@ const isSameEntry = (a: PeptideLogEntry, b: PeptideLogEntry) =>
   a.id === b.id && a.setupId === b.setupId && a.createdAt === b.createdAt;
 
 export function createPeptideHistory(repository: PeptideRepository) {
+  const session = openSession();
   function byDay<T>(
     read: (day: LogDate, onHeld: HeldListener) => Promise<T[]>,
     write: (day: LogDate, next: T[]) => Promise<void>,
@@ -426,7 +427,7 @@ export function createPeptideHistory(repository: PeptideRepository) {
   /* ── operations ── */
 
   const run = <R>(task: () => Promise<R>) =>
-    exclusive(PEPTIDE_HISTORY, async () => {
+    session.exclusive(PEPTIDE_HISTORY, async () => {
       await notes.ready(putRight);
       await locateDamaged();
       return task();
@@ -511,7 +512,7 @@ export function createPeptideHistory(repository: PeptideRepository) {
 
     /** Reads the recent window. A day that cannot be read is reported in the view, not thrown. */
     load: (maxDays: number) =>
-      exclusive(PEPTIDE_HISTORY, async () => {
+      session.exclusive(PEPTIDE_HISTORY, async () => {
         // If this cannot be done, history is still shown; no change is accepted until it can.
         await notes.ready(putRight).catch(() => undefined);
         await locateDamaged();

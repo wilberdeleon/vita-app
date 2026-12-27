@@ -37,6 +37,7 @@ import {
 } from 'react';
 import { isRecord } from '../../daily/guards';
 import { RefusedError, createSafeList, failureMessage } from '../../daily/safeList';
+import { useSession } from '../../daily/useSession';
 import { RecordConflictError, sameStored } from '../../daily/storage';
 import { asyncStorageWeightRepository } from '../data/asyncStorageRepository';
 import { JOURNEY_RECORDS } from '../data/keys';
@@ -118,6 +119,7 @@ function stillThere(entries: readonly WeightEntry[], id: string): WeightEntry {
 }
 
 export function WeightProvider({ children, repository = asyncStorageWeightRepository }: Props) {
+  const session = useSession();
   const [status, setStatus] = useState<WeightState['status']>('loading');
   const [entries, setEntries] = useState<WeightEntry[]>([]);
   const [preferences, setPreferences] = useState<WeightPreferences>(DEFAULT_WEIGHT_PREFERENCES);
@@ -288,7 +290,7 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
     async (unit: WeightUnit) => {
       const next: WeightPreferences = { unit };
       try {
-        await repository.savePreferences(next);
+        await session.write(() => repository.savePreferences(next));
         setPreferences(next);
         return true;
       } catch {
@@ -297,7 +299,7 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
         return false;
       }
     },
-    [repository],
+    [session, repository],
   );
 
   const value = useMemo<WeightContextValue>(

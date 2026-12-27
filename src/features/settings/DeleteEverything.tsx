@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
 import { Button, Screen, SectionHeader } from '../../components/ui';
 import {
@@ -10,21 +10,27 @@ import {
   type BackupFiles,
   type DeletionOutcome,
 } from '../../lib/backup';
-import { RefusedError, type DeletionState } from '../../lib/daily';
+import { RefusedError, useSession, type DeletionState } from '../../lib/daily';
 import { palette, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeProvider';
 
-/** Says that it is done, and only when it is. */
-export function tellDeleted(outcome: DeletionOutcome | 'unclear' | 'unknown' | null) {
-  if (outcome !== 'deleted' && outcome !== 'copies-left') return;
-  Alert.alert(
-    'Everything was deleted',
-    `VITA no longer keeps any of your records, photos or settings on this iPhone. Backups you saved are still where you put them.${
-      outcome === 'copies-left'
-        ? ' If you ever chose a backup to restore, iOS may still hold a temporary copy of it that VITA couldn’t check.'
-        : ''
-    }`,
-  );
+const DONE = 'VITA no longer keeps any of your records, photos or settings on this iPhone. Backups you saved are still where you put them.';
+
+/** Says that it is done, and only when it is, and only as much as was seen. Whether it was. */
+export function tellDeleted(outcome: DeletionOutcome | 'unclear' | 'unknown' | null): boolean {
+  if (outcome === 'deleted') Alert.alert('Everything was deleted', DONE);
+  else if (outcome === 'copies-left') {
+    Alert.alert(
+      'Your records were deleted, but a backup copy remains',
+      `${DONE}\n\niOS still has a temporary copy of a VITA backup on this iPhone. VITA can’t tell whether it is yours, so it left it there. It can hold health records.`,
+    );
+  } else if (outcome === 'copies-unknown') {
+    Alert.alert(
+      'Your records were deleted',
+      `${DONE}\n\nVITA couldn’t check iOS’s temporary files. If you ever chose a backup to restore, a copy of it may still be there.`,
+    );
+  } else return false;
+  return true;
 }
 
 const GOES = [
@@ -38,6 +44,7 @@ const STAYS = [
   'Backups you saved or shared. They can still hold everything above, so delete them yourself if you want them gone',
   'The original photos in your photo library',
   'Backups of your whole iPhone, in iCloud or on a computer',
+  'A temporary copy iOS made of a backup you chose, if VITA can’t reach it or can’t tell whose it is. VITA says so if that happens',
 ];
 
 function List({ items }: { items: string[] }) {
@@ -56,27 +63,33 @@ function List({ items }: { items: string[] }) {
 /** What deleting everything means, then the button that asks. */
 export function DeleteEverything({ files = deviceBackupFiles, onBackUp }: { files?: BackupFiles; onBackUp: () => void }) {
   const { surfaces } = useTheme();
+  const session = useSession();
+  /** Set at once, unlike `busy`: two presses can come before the screen is drawn again. */
+  const trying = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   const run = async () => {
+    if (trying.current) return;
+    trying.current = true;
     setBusy(true);
     setMessage(null);
     let outcome: DeletionOutcome;
     try {
-      outcome = await deleteEverything(files);
+      outcome = await deleteEverything(files, session);
     } catch (error) {
+      trying.current = false;
       setBusy(false);
       setMessage(error instanceof RefusedError ? error.message : "VITA couldn't start deleting. Nothing was deleted.");
       return;
     }
     // By now the app shows only the deletion screen, unless nothing was deleted.
     setBusy(false);
-    if (outcome === 'unchanged') setMessage("VITA couldn't start deleting. Nothing was deleted, and you can try again.");
-    if (outcome === 'deleted' || outcome === 'copies-left') {
-      tellDeleted(outcome);
-      reloadEverything();
+    if (outcome === 'unchanged') {
+      trying.current = false;
+      setMessage("VITA couldn't start deleting. Nothing was deleted, and you can try again.");
     }
+    if (tellDeleted(outcome)) reloadEverything();
   };
 
   const confirm = () =>
@@ -113,29 +126,37 @@ export function DeleteEverything({ files = deviceBackupFiles, onBackUp }: { file
  */
 export function DeletionProgress({ state, files = deviceBackupFiles }: { state: NonNullable<DeletionState>; files?: BackupFiles }) {
   const { surfaces } = useTheme();
+  const session = useSession();
+  /** As above. Once it has worked it stays set: this screen has nothing more to do. */
+  const trying = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   const attempt = async (task: () => Promise<DeletionOutcome | 'unclear' | 'unknown' | null>) => {
+    if (trying.current) return;
+    trying.current = true;
     setBusy(true);
     setMessage(null);
     const outcome = await task().catch(() => 'unresolved' as const);
     setBusy(false);
     if (outcome === 'unresolved' || outcome === 'unknown') setMessage('It still didn’t work. You can try again later; closing VITA is safe.');
-    tellDeleted(outcome);
-    if (outcome === 'deleted' || outcome === 'copies-left') reloadEverything();
+    if (tellDeleted(outcome)) reloadEverything();
+    else if (outcome !== null) trying.current = false;
   };
   const keep = async () => {
+    if (trying.current) return;
+    trying.current = true;
     setBusy(true);
     setMessage(null);
     const kept = await keepRecords(files);
     setBusy(false);
+    trying.current = kept;
     if (!kept) setMessage('It didn’t work. Nothing was deleted, and you can try again.');
   };
   const confirm = () =>
     Alert.alert('Delete everything in VITA?', 'Every record, photo and setting VITA keeps on this iPhone will be deleted. This can’t be undone.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete Everything', style: 'destructive', onPress: () => void attempt(() => deleteEverything(files)) },
+      { text: 'Delete Everything', style: 'destructive', onPress: () => void attempt(() => deleteEverything(files, session)) },
     ]);
 
   const running = state === 'running';
@@ -173,7 +194,7 @@ export function DeletionProgress({ state, files = deviceBackupFiles }: { state: 
         </View>
       ) : null}
       {state === 'unfinished' ? (
-        <Button label="Try Again" variant="neutral" disabled={busy} onPress={() => void attempt(() => deleteEverything(files))} />
+        <Button label="Try Again" variant="neutral" disabled={busy} onPress={() => void attempt(() => deleteEverything(files, session))} />
       ) : null}
       {state === 'unknown' ? (
         <Button label="Try Again" variant="neutral" disabled={busy} onPress={() => void attempt(() => resumeDeletion(files))} />

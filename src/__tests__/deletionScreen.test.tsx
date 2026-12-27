@@ -134,6 +134,28 @@ it('deletes everything once confirmed, says so, and the app opens empty', async 
   expect(await stored()).toEqual({ unrelated: 'kept' });
 });
 
+it.each([
+  ['left', 'Your records were deleted, but a backup copy remains', /still has a temporary copy of a VITA backup/],
+  ['unknown', 'Your records were deleted', /couldn’t check iOS’s temporary files/],
+] as const)('does not say everything was deleted when a copy of a backup is %s', async (copies, title, body) => {
+  for (const atLaunch of [false, true]) {
+    alert.mockClear();
+    files.otherCopies = copies;
+    if (atLaunch) {
+      files.deletion = REQUEST;
+      await start();
+    } else {
+      const { tree } = await launch(<DeleteEverythingScreen />);
+      await press(tree, 'Delete Everything');
+      await answer('Delete Everything');
+    }
+    expect(last()[0]).toBe(title);
+    expect(last()[1]).toMatch(body);
+    expect(await stored()).toEqual({ unrelated: 'kept' });
+  }
+  files.otherCopies = 'none';
+});
+
 it('says nothing was deleted when it could not begin, and stays where it was', async () => {
   const before = await stored();
   files.fail('publishDeletion');

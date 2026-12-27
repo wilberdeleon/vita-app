@@ -16,8 +16,8 @@ export type MemoryFiles = BackupFiles & {
   stray: Map<OwnedFolder, Set<string>>;
   /** The stored request to delete everything. */
   deletion: string | null;
-  /** Copies iOS made of picked backups. */
-  pickedBackups: Set<string>;
+  /** What VITA finds of backups in iOS's temporary folder. */
+  otherCopies: 'none' | 'left' | 'unknown';
   /** What `freeSpace` reports. */
   free: number | null;
   /** Makes the named operation throw at its next `from`th call, for `times` calls. */
@@ -45,7 +45,7 @@ export function memoryFiles(): MemoryFiles {
     markers: new Map(),
     stray: new Map(),
     deletion: null,
-    pickedBackups: new Set(),
+    otherCopies: 'none',
     free: null,
     calls,
     fail(operation, from = 1, times = Infinity) {
@@ -195,10 +195,9 @@ export function memoryFiles(): MemoryFiles {
       if (name === 'restores') return restoreLeftovers(files).length > 0 || files.journal !== null;
       return name === 'outgoing' && outgoing.size > 0;
     },
-    async clearPickedBackups() {
-      guard('clearPickedBackups');
-      files.pickedBackups.clear();
-      return true;
+    async otherBackupCopies() {
+      guard('otherBackupCopies');
+      return files.otherCopies;
     },
     async readDeletion() {
       guard('readDeletion');

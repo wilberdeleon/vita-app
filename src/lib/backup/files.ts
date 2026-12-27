@@ -11,6 +11,7 @@
  *   Documents/vita-restore/journal.json       the restore in progress, and everything it replaced
  *   Documents/vita-deletion.json              the person asked to delete everything, and it is not finished
  *   Caches/vita-backup/                       a backup being handed over
+ *   Caches/vita-chosen/                       a backup chosen to restore, until it is restored or left
  *   Caches/ImagePicker/                       the photo picker's own copies of photos chosen for VITA
  *
  * Each restore has its own `<id>`, so files left by an earlier one can never
@@ -20,7 +21,8 @@
 
 import { Directory, File, Paths } from 'expo-file-system';
 import { Share } from 'react-native';
-import { BACKUP_EXTENSION, InvalidBackupError, MAX_LINE_CHARS, TOO_LARGE } from './format';
+import { openSession } from '../daily/safeList';
+import { BACKUP_FORMAT, InvalidBackupError, MAX_LINE_CHARS, TOO_LARGE } from './format';
 
 /** The images in use, or one restore's own folders. */
 export type PhotoFolder = 'photos' | `staged:${string}` | `previous:${string}`;
@@ -30,9 +32,15 @@ export const previousFolder = (id: string): PhotoFolder => `previous:${id}`;
 /** A restore's id: also a folder name, so nothing that could be a path. */
 export const OPERATION_ID = /^[a-z0-9]{12,40}$/;
 
+/** A name nothing had before, so a cleanup that comes late can never mean something newer. */
+export function newOperationId(): string {
+  const random = () => Math.floor(Math.random() * 36 ** 6).toString(36).padStart(6, '0');
+  return `${Date.now().toString(36)}${random()}${random()}`;
+}
+
 /** Every folder that is only VITA's, whatever is in it. */
-export type OwnedFolder = 'photos' | 'restores' | 'outgoing' | 'picked';
-export const OWNED_FOLDERS: readonly OwnedFolder[] = ['restores', 'outgoing', 'picked', 'photos'];
+export type OwnedFolder = 'photos' | 'restores' | 'outgoing' | 'chosen' | 'picked';
+export const OWNED_FOLDERS: readonly OwnedFolder[] = ['restores', 'outgoing', 'chosen', 'picked', 'photos'];
 
 export interface BackupWriter {
   /** Where the file is being written, so a failed one can be deleted. */
@@ -93,11 +101,11 @@ export interface BackupFiles {
   /** Whether that folder is still there. Throws if that cannot be told. */
   ownedLeft(folder: OwnedFolder): Promise<boolean>;
   /**
-   * Deletes the copies iOS made of backups picked to restore. Those are in a
-   * temporary folder that is not only VITA's, so only VITA backups go.
-   * Resolves whether it could look, and none is left.
+   * Whether iOS's temporary folder holds a VITA backup, whatever its name.
+   * Only looks: in Expo Go that folder is shared with other projects, and
+   * nothing about such a file shows which of them it is for.
    */
-  clearPickedBackups(): Promise<boolean>;
+  otherBackupCopies(): Promise<'none' | 'left' | 'unknown'>;
 
   /** What says that everything is to be deleted, or `null`. Throws if that cannot be told. */
   readDeletion(): Promise<string | null>;
@@ -110,6 +118,7 @@ export interface BackupFiles {
 
 const RESTORE = 'vita-restore';
 const OUTGOING = 'vita-backup';
+const CHOSEN = 'vita-chosen';
 
 function operationFolder(id: string): Directory {
   if (!OPERATION_ID.test(id)) throw new Error('Not a restore id.');
@@ -130,6 +139,7 @@ const owned: Record<OwnedFolder, () => [Directory, string]> = {
   photos: () => [Paths.document, 'journey-photos'],
   restores: () => [Paths.document, RESTORE],
   outgoing: () => [Paths.cache, OUTGOING],
+  chosen: () => [Paths.cache, CHOSEN],
   picked: () => [Paths.cache, 'ImagePicker'],
 };
 /**
@@ -143,6 +153,17 @@ const listed = (parent: Directory, name: string) => {
 };
 
 const CHUNK = 1 << 20;
+
+/** Whether a file begins as every VITA backup does. */
+async function isBackup(file: File): Promise<boolean> {
+  const handle = file.open();
+  try {
+    const bytes = await handle.readBytes(64);
+    return String.fromCharCode(...bytes).startsWith(`{"t":"${BACKUP_FORMAT}"`);
+  } finally {
+    handle.close();
+  }
+}
 
 function filesIn(root: Directory): File[] {
   if (!root.exists) return [];
@@ -273,8 +294,10 @@ export const deviceBackupFiles: BackupFiles = {
     const outgoing = new Directory(Paths.cache, OUTGOING);
     // Anything left from an earlier backup goes first: these files hold health records.
     if (outgoing.exists) outgoing.delete();
-    outgoing.create({ intermediates: true });
-    const file = new File(outgoing, name);
+    // Its own folder: two backups made in the same minute have the same name.
+    const own = new Directory(outgoing, newOperationId());
+    own.create({ intermediates: true });
+    const file = new File(own, name);
     file.create();
     return {
       uri: file.uri,
@@ -332,22 +355,22 @@ export const deviceBackupFiles: BackupFiles = {
     return listed(...owned[name]());
   },
 
-  async clearPickedBackups() {
+  async otherBackupCopies() {
     const temporary = temporaryFolder();
-    if (!temporary) return false;
-    let clear = true;
+    if (!temporary) return 'unknown';
+    let found: 'none' | 'unknown' = 'none';
     for (const inbox of new Directory(temporary).list()) {
       if (!(inbox instanceof Directory) || !inbox.name.endsWith('-Inbox')) continue;
       for (const file of inbox.list()) {
-        if (!(file instanceof File) || !file.name.endsWith(`.${BACKUP_EXTENSION}`)) continue;
+        if (!(file instanceof File)) continue;
         try {
-          file.delete();
+          if (await isBackup(file)) return 'left';
         } catch {
-          clear = false;
+          found = 'unknown';
         }
       }
     }
-    return clear;
+    return found;
   },
 
   async readDeletion() {
@@ -375,10 +398,44 @@ export const deviceBackupFiles: BackupFiles = {
 
 /* ── handing a backup to the person, and taking one back ────────────── */
 
-/** Opens the system file picker. `null` if they cancel. iOS hands over a copy; the original is never touched. */
+/**
+ * Opens the system file picker. `null` if they cancel. The original is never
+ * touched: iOS hands over a copy, in a temporary folder VITA may be sharing.
+ * It is moved at once into VITA's own, under a name used only once, so from
+ * then on whose it is does not have to be guessed.
+ */
 export async function pickBackupFile(): Promise<string | null> {
+  const session = openSession();
   const picked = await File.pickFileAsync({ mimeTypes: ['*/*'] });
-  return picked.canceled ? null : picked.result.uri;
+  if (picked.canceled) return null;
+  const given = new File(picked.result.uri);
+  const own = new Directory(Paths.cache, CHOSEN, newOperationId());
+  const chosen = new File(own, 'chosen');
+  const isCopy = isPickedCopy(given.uri);
+  try {
+    // Not after everything was deleted: it would be one more thing to delete.
+    await session.write(async () => {
+      own.create({ intermediates: true, idempotent: true });
+      if (isCopy) await given.move(chosen);
+      else await given.copy(chosen);
+    });
+  } catch (error) {
+    await discardPickedBackup(chosen.uri);
+    throw error;
+  } finally {
+    // This very file was made for VITA just now. If it stays, `otherBackupCopies` finds it.
+    if (isCopy) deleteQuietly(new File(picked.result.uri));
+  }
+  return chosen.uri;
+}
+
+function deleteQuietly(file: File | Directory): boolean {
+  try {
+    if (file.exists) file.delete();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Opens the share sheet for a finished backup, where it can be saved to Files or sent elsewhere. */
@@ -395,44 +452,42 @@ export function isInside(uri: string, folderUri: string): boolean {
 }
 
 /**
- * The folders where the picker's copy of a chosen file can be: VITA's own
- * temporary folder (the app container's `tmp/`, beside `Documents/`) and its
- * cache. Nothing outside them is ever deleted as a "picked copy".
+ * The folders where the picker's copy of a chosen file can be: the app's own
+ * temporary folder and VITA's cache. Nothing outside them is ever deleted as
+ * a "picked copy".
  */
 function pickedCopyFolders(): string[] {
   const temporary = temporaryFolder();
   return temporary ? [Paths.cache.uri, temporary] : [Paths.cache.uri];
 }
 
-/** `null` where VITA's documents are not directly in the app's own container, as Expo Go may have it. */
+/**
+ * The app container's `tmp/`, beside its `Documents/`. In Expo Go, VITA's own
+ * documents are further down inside that. `null` if they are somewhere else.
+ */
 function temporaryFolder(): string | null {
-  const documents = Paths.document.uri;
-  const container = documents.replace(/Documents\/?$/, '');
-  return container === documents ? null : `${container}tmp/`;
+  const documents = `${Paths.document.uri}/`;
+  const at = documents.indexOf('/Documents/');
+  return at < 0 ? null : `${documents.slice(0, at)}/tmp/`;
 }
 
-/** Copies that could not be deleted yet. Each later discard tries them again. */
+/** iOS writes the same folder with and without `/private`. */
+const plain = (uri: string) => uri.replace(/^file:\/\/\/private\/var\//, 'file:///var/');
+
+/** Whether `uri`, just handed over by the picker, is the kind of copy it makes for VITA, and not an original. */
+export function isPickedCopy(uri: string, folders = pickedCopyFolders()): boolean {
+  return folders.some((root) => isInside(plain(uri), plain(root)));
+}
+
+/** Copies that could not be deleted yet. Each later discard tries them again. Their names are never used twice. */
 const undeleted = new Set<string>();
 
-/** Whether `uri` is the kind of copy the picker makes for VITA, which VITA may delete. */
-export function isPickedCopy(uri: string, folders = pickedCopyFolders()): boolean {
-  return folders.some((root) => isInside(uri, root));
-}
-
-/** Deletes a picked backup once used, but only VITA's own temporary copy, never a file elsewhere. */
+/** Deletes a chosen backup once used: only from VITA's own folder, never a file elsewhere. */
 export async function discardPickedBackup(uri: string): Promise<void> {
   for (const target of new Set([uri, ...undeleted])) {
-    if (!isPickedCopy(target)) {
-      undeleted.delete(target);
-      continue;
-    }
-    try {
-      const file = new File(target);
-      if (file.exists) file.delete();
-      undeleted.delete(target);
-    } catch {
-      // It holds health records: keep trying whenever another is discarded.
-      undeleted.add(target);
-    }
+    if (!isInside(target, new Directory(Paths.cache, CHOSEN).uri)) continue;
+    // It holds health records: keep trying whenever another is discarded.
+    if (deleteQuietly(new File(target).parentDirectory)) undeleted.delete(target);
+    else undeleted.add(target);
   }
 }

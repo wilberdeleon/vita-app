@@ -33,7 +33,8 @@ import {
 import { todayLogDate, useDayRollover, type LogDate } from '../../daily';
 import { newId } from '../../daily/ids';
 import { isRecord } from '../../daily/guards';
-import { RefusedError, SOME_HELD, createSafeList, exclusive, failureMessage, rememberForSession } from '../../daily/safeList';
+import { RefusedError, SOME_HELD, createSafeList, failureMessage, rememberForSession } from '../../daily/safeList';
+import { useSession } from '../../daily/useSession';
 import { asStored, parseStored } from '../../daily/storage';
 import { createNotes, isAbout } from '../../daily/unfinished';
 import { PEPTIDE_CATALOG, findCatalogDefinition } from '../data/catalog';
@@ -257,6 +258,7 @@ const notes = createNotes<{ definition: PeptideDefinition }>('custom-peptide', (
 });
 
 export function PeptideProvider({ children, repository = asyncStoragePeptideRepository }: Props) {
+  const session = useSession();
   const [state, dispatch] = useReducer(reducer, {
     status: 'loading',
     setups: [],
@@ -310,7 +312,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
     dispatch({ type: 'loadStarted' });
     const [setups, definitions] = await Promise.allSettled([
       lists.setups.load(),
-      exclusive(PeptideKeys.customDefinitions, async () => {
+      session.exclusive(PeptideKeys.customDefinitions, async () => {
         await recallUnplaced().catch(() => undefined);
         return lists.definitions.loadNow();
       }),
@@ -335,7 +337,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
             ? SOME_HELD
             : null,
     });
-  }, [lists, history, recallUnplaced]);
+  }, [session, lists, history, recallUnplaced]);
 
   useEffect(() => {
     mounted.current = true;
@@ -405,7 +407,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
       };
       try {
         let saved = definition;
-        await exclusive(PeptideKeys.customDefinitions, async () => {
+        await session.exclusive(PeptideKeys.customDefinitions, async () => {
           await recallUnplaced();
           // It may be the very one being added.
           if (notes.unchecked()) throw new RefusedError("VITA couldn't check an earlier peptide that wasn't completely added. Nothing was saved. Try again.");
@@ -433,7 +435,7 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
         return null;
       }
     },
-    [lists, recallUnplaced, usedDefinitions, fail],
+    [session, lists, recallUnplaced, usedDefinitions, fail],
   );
 
   const addSetup = useCallback(

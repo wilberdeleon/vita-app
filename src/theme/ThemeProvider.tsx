@@ -9,6 +9,7 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { Appearance } from 'react-native';
+import { useSession } from '../lib/daily';
 import {
   DEFAULT_THEME_MODE,
   asyncStoragePreferencesRepository,
@@ -94,6 +95,7 @@ type Props = PropsWithChildren<{
 }>;
 
 export function ThemeProvider({ children, repository = asyncStoragePreferencesRepository }: Props) {
+  const session = useSession();
   const [mode, setModeState] = useState<ThemeMode>(DEFAULT_THEME_MODE);
   const [systemScheme, setSystemScheme] = useState<SystemScheme>(Appearance.getColorScheme());
   /**
@@ -156,7 +158,7 @@ export function ThemeProvider({ children, repository = asyncStoragePreferencesRe
 
       void (async () => {
         try {
-          await repository.save({ themeMode: next });
+          await session.write(() => repository.save({ themeMode: next }));
         } catch (error) {
           // Deliberately not surfaced. The choice still applies for this
           // session; a toast about a failed preference write would be more
@@ -165,7 +167,7 @@ export function ThemeProvider({ children, repository = asyncStoragePreferencesRe
         }
       })();
     },
-    [repository],
+    [session, repository],
   );
 
   const scheme = resolveScheme(mode, systemScheme);

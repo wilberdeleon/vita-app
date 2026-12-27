@@ -95,7 +95,8 @@ export async function readCachedFood(vitaId: string): Promise<VitaFood | null> {
     const parsed = JSON.parse(raw) as { at?: number; food?: VitaFood };
     if (!parsed?.food || typeof parsed.at !== 'number') return null;
     if (Date.now() - parsed.at > FOOD_TTL_MS) {
-      void guardWrite(() => AsyncStorage.removeItem(StorageKeys.cachedFood(vitaId))).catch(() => undefined);
+      // Only if it is still the one that was read.
+      if (era === sessionEra()) void guardWrite(() => AsyncStorage.removeItem(StorageKeys.cachedFood(vitaId))).catch(() => undefined);
       return null;
     }
     if (era === sessionEra()) foodMemo.set(vitaId, parsed.food);

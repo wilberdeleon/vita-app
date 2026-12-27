@@ -18,7 +18,7 @@
  */
 
 import { RecordConflictError, type HeldListener } from './storage';
-import { RefusedError, closeForRestore, pauseRefusal, reopenAfterRestore, taskRefusal } from './writeGate';
+import { RefusedError, closeForRestore, guardWrite, pauseRefusal, reopenAfterRestore, taskRefusal } from './writeGate';
 
 export { RefusedError } from './writeGate';
 
@@ -51,15 +51,30 @@ export function exclusive<R>(records: string, task: () => Promise<R>): Promise<R
  * `evenUnresolved` is for deleting everything, which may start while a restore
  * is unresolved: it deletes that restore's journal too.
  */
-export async function withEverythingPaused<R>(task: () => Promise<R>, evenUnresolved = false): Promise<R> {
+export function withEverythingPaused<R>(task: () => Promise<R>, evenUnresolved = false): Promise<R> {
   const refusal = evenUnresolved ? pauseRefusal() : taskRefusal();
-  if (refusal) throw new RefusedError(refusal);
-  try {
-    await closeForRestore(() => Promise.all(queues.values()));
-    return await task();
-  } finally {
-    reopenAfterRestore();
-  }
+  if (refusal) return Promise.reject(new RefusedError(refusal));
+  const run = (async () => {
+    try {
+      await closeForRestore(() => Promise.all(queues.values()));
+      return await task();
+    } finally {
+      reopenAfterRestore();
+    }
+  })();
+  pause = run.catch(() => undefined);
+  return run;
+}
+let pause: Promise<unknown> = Promise.resolve();
+
+/**
+ * `withEverythingPaused`, but waits for whatever else has everything paused.
+ * For what must be settled before VITA opens. What it finds may have been
+ * settled by the one before, so `task` must look for itself, not be told.
+ */
+export async function onceEverythingPaused<R>(task: () => Promise<R>): Promise<R> {
+  while (pauseRefusal()) await pause;
+  return withEverythingPaused(task, true);
 }
 
 const forgetters: (() => void)[] = [];
@@ -82,6 +97,44 @@ export const sessionEra = () => era;
 export function forgetSession() {
   era += 1;
   forgetters.forEach((forget) => forget());
+}
+
+const OUTDATED = 'Everything in VITA was deleted or replaced since this was opened. Nothing was changed.';
+
+/**
+ * The right to change records, for whatever is opened now. It ends when every
+ * record is replaced or deleted at once: a button, an Undo or a slow answer
+ * that outlived its screen must not put back what is gone, or change what
+ * came after. Every provider makes its changes through one.
+ */
+export type Session = {
+  /** Throws `RefusedError` once it has ended. */
+  check(): void;
+  /** `exclusive`, while it lasts. */
+  exclusive<R>(records: string, task: () => Promise<R>): Promise<R>;
+  /** A write that needs no queue, while it lasts. */
+  write<R>(write: () => Promise<R>): Promise<R>;
+};
+
+export function openSession(): Session {
+  const mine = era;
+  const check = () => {
+    if (mine !== era) throw new RefusedError(OUTDATED);
+  };
+  const checked = <R>(task: () => Promise<R>) => async () => {
+    check();
+    return task();
+  };
+  return {
+    check,
+    // Looked at when asked, and again when its turn comes.
+    exclusive: async (records, task) => {
+      check();
+      return exclusive(records, checked(task));
+    },
+    // Inside the gate, so a deletion waits for all of it, however many steps it takes.
+    write: (write) => guardWrite(checked(write)),
+  };
 }
 
 /** Two records had to change together; one did, and it could not be changed back. */
@@ -128,6 +181,7 @@ export async function undoAndThrow(error: unknown, undo: () => Promise<unknown>)
 
 type Change<T> = (current: T[]) => T[] | null | Promise<T[] | null>;
 
+/** Belongs to the session it was made in: once that ends it can be read, but changes nothing. */
 export type SafeList<T> = {
   /** Reads from storage. Rejects if it cannot. */
   load(): Promise<T[]>;
@@ -151,6 +205,7 @@ export function createSafeList<T>(
   read: (onHeld: HeldListener) => Promise<readonly T[]>,
   write: (next: T[]) => Promise<void>,
 ): SafeList<T> {
+  const session = openSession();
   let known: T[] | null = null;
   let held: readonly unknown[] = [];
 
@@ -164,6 +219,7 @@ export function createSafeList<T>(
   }
 
   async function updateNow(change: Change<T>): Promise<T[] | null> {
+    session.check();
     const current = await loadNow();
     const before = JSON.stringify(current);
     const next = await change(current);
@@ -184,7 +240,7 @@ export function createSafeList<T>(
     load: () => exclusive(records, loadNow),
     peek: () => known,
     held: () => held,
-    update: (change) => exclusive(records, () => updateNow(change)),
+    update: (change) => session.exclusive(records, () => updateNow(change)),
     loadNow,
     updateNow,
   };
