@@ -73,6 +73,7 @@ function folder() {
     },
     exists: async (file) => owned.has(file),
     uriFor: (file) => `file:///doc/journey-photos/${file}`,
+    fingerprintOf: async () => 'image',
   };
   return { files, owned, log, failCopyNext: () => (failCopy = true) };
 }

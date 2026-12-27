@@ -25,6 +25,8 @@ export interface PhotoFileStore {
   exists(file: string): Promise<boolean>;
   /** The URI to render an owned file. */
   uriFor(file: string): string;
+  /** SHA-256 of the image at a URI, a picked one or an owned one. Rejects if it cannot be read. */
+  fingerprintOf(uri: string): Promise<string>;
 }
 
 const ROOT = 'journey-photos';
@@ -64,5 +66,9 @@ export const documentPhotoFileStore: PhotoFileStore = {
 
   uriFor(file) {
     return new File(Paths.document, ROOT, file).uri;
+  },
+
+  async fingerprintOf(uri) {
+    return (await new File(uri).digest('SHA-256')).toLowerCase();
   },
 };

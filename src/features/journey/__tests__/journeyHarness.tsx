@@ -72,6 +72,7 @@ export const memoryPhotoFileStore: PhotoFileStore = {
   uriFor(file) {
     return `file:///documents/journey-photos/${file}`;
   },
+  fingerprintOf: async () => 'image',
 };
 
 export function currentTree(): ReactTestRenderer | null {

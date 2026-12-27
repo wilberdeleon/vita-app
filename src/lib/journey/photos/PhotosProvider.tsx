@@ -9,7 +9,7 @@
  * 2. The picked/captured image is **copied** into VITA's own folder. If that
  *    fails, nothing is recorded.
  * 3. The record is written. If that fails, the copy is deleted again. A copy
- *    that will not go is reported, and tried again at the next change or load.
+ *    that will not go is reported, and tried again before the next change or load.
  *
  * A picker's temporary URI is never stored — only the owned copy's relative
  * path. The source (camera temp file or Photo Library asset) is never
@@ -31,10 +31,15 @@
  * known. A photo whose image is already gone loses its record. If the image
  * is still there, nothing had been deleted, and the photo stays.
  *
- * An image is deleted only if VITA can tell whose it is. A new photo's place is
- * seen to be empty first, and its note says so; if something is there, that
- * image stays and the photo is refused. *Whether a file is there* has three
- * answers: yes, no, and could not be told, which never counts as either.
+ * ## Whose an image is
+ *
+ * Its name does not say, nor does a note, nor that its place was empty before:
+ * another image can be there by now. So every cleanup, at once, later or at
+ * launch, goes through `clearCopy`, which looks again each time. It deletes an
+ * image only if no record may mean it **and** its contents are those of the
+ * picked image, which the note recorded before the copy began. Anything else
+ * stays, and so does the note. *Whether a file is there* has three answers:
+ * yes, no, and could not be told, which never counts as either.
  *
  * Completed Journeys are read-only: add, re-date and delete all refuse them.
  */
@@ -55,7 +60,6 @@ import {
   createSafeList,
   exclusive,
   failureMessage,
-  rememberForSession,
 } from '../../daily/safeList';
 import { RecordConflictError, asStored, parseStored, sameStored } from '../../daily/storage';
 import { createNotes, tellPerson } from '../../daily/unfinished';
@@ -108,36 +112,24 @@ function stillThere(photos: readonly ProgressPhoto[], id: string): ProgressPhoto
   return photo;
 }
 
-/**
- * Owned copies whose photo was never saved and that could not be deleted yet,
- * by the place they are in. Shared by the whole app, so mounting the provider
- * again does not forget a private image.
- */
-let leftoverFiles = new WeakMap<PhotoFileStore, Set<string>>();
-rememberForSession(() => (leftoverFiles = new WeakMap()));
-function leftoversIn(files: PhotoFileStore): Set<string> {
-  const known = leftoverFiles.get(files) ?? new Set<string>();
-  leftoverFiles.set(files, known);
-  return known;
-}
-
 type UnfinishedPhoto = {
   kind: 'adding' | 'deleting';
   photo: ProgressPhoto;
-  /** Nothing was at `photo.file` when this photo was about to be copied there, so what is there now is its own. */
-  placeWasFree?: boolean;
+  /** Adding: the fingerprint of the picked image. Without it, nothing shows that what is at `photo.file` is its copy. */
+  contents?: string;
+  /** Never stored: the person already knows this photo was not saved. */
+  told?: boolean;
 };
 /** A photo being added or deleted, under its own id. */
 const notes = createNotes<UnfinishedPhoto>('photos', (value, id) => {
   const photo = parseStored(parsePhoto, value.photo);
   const { kind } = value;
   if (photo?.id !== id || (kind !== 'adding' && kind !== 'deleting')) return null;
-  return { kind, photo, placeWasFree: value.placeWasFree === true && idOfFile(photo.file) === id };
+  return { kind, photo, contents: typeof value.contents === 'string' ? value.contents : undefined };
 });
 /** Whether a record may be this photo, or mean its image. One VITA cannot read may be either. */
 const mayMean = (photo: ProgressPhoto) => (other: unknown) =>
   !isRecord(other) || other.id === photo.id || other.file === photo.file;
-const idOfFile = (file: string) => file.replace(/^.*\/|\.[^.]*$/g, '');
 
 export function PhotosProvider({ children, repository = asyncStoragePhotoRepository, files = documentPhotoFileStore }: Props) {
   const { findStoredJourney } = useJourneys();
@@ -150,7 +142,6 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
   const mounted = useRef(true);
   const failure = useRef<string | null>(null);
   const lastFailure = useCallback(() => failure.current, []);
-  const leftovers = leftoversIn(files);
 
   const show = useCallback(() => {
     const known = list.peek();
@@ -160,39 +151,40 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
     setLoadFailed(false);
   }, [list]);
 
-  const clearLeftovers = useCallback(async () => {
-    if (leftovers.size === 0) return;
-    await exclusive(JOURNEY_RECORDS, async () => {
-      for (const file of leftovers) {
-        try {
-          await files.remove(file);
-          leftovers.delete(file);
-          await notes.finish(idOfFile(file));
-        } catch {
-          // Still there; the next change or load tries again.
-        }
-      }
-    }).catch(() => undefined);
-  }, [files, leftovers]);
+  /**
+   * Deletes the copy of a photo that has no record, if it is still that copy.
+   * Resolves whether nothing is left to do; `false` leaves what is there, as it
+   * may be someone else's. Rejects if that could not be told, or it would not go.
+   */
+  const clearCopy = useCallback(
+    async ({ photo, contents }: UnfinishedPhoto): Promise<boolean> => {
+      const current = await list.loadNow();
+      if (!(await files.exists(photo.file))) return true;
+      if (contents === undefined || [...list.held(), ...current].some(mayMean(photo))) return false;
+      if ((await files.fingerprintOf(files.uriFor(photo.file))) !== contents) return false;
+      await files.remove(photo.file);
+      return true;
+    },
+    [list, files],
+  );
 
   /** Every task here, so an interrupted change is settled before anything else happens. */
   const run = useCallback(
     <R,>(task: () => Promise<R>, settled: (ready: Promise<void>) => Promise<void> = (ready) => ready): Promise<R> =>
       exclusive(JOURNEY_RECORDS, async () => {
-        const ready = notes.ready(async ({ kind, photo, placeWasFree }) => {
+        const ready = notes.ready(async (note) => {
+          const { kind, photo } = note;
           const current = await list.loadNow();
           const record = current.find((other) => other.id === photo.id);
-          const others: readonly unknown[] = [...list.held(), ...current.filter((other) => other !== record)];
-          const contested = others.some(mayMean(photo));
           if (kind === 'adding') {
-            if (record) return true;
-            if (contested || !placeWasFree) return false;
-            await files.remove(photo.file);
-            tellPerson("A photo you were adding wasn't completely saved last time, so it isn't in VITA. Please add it again.");
+            if (record?.file === photo.file) return true;
+            if (!(await clearCopy(note))) return false;
+            if (!note.told) tellPerson("A photo you were adding wasn't completely saved last time, so it isn't in VITA. Please add it again.");
             return true;
           }
           if (!record || (await files.exists(photo.file))) return true;
-          if (contested || !sameStored(record, photo)) return false;
+          const others: readonly unknown[] = [...list.held(), ...current.filter((other) => other !== record)];
+          if (others.some(mayMean(photo)) || !sameStored(record, photo)) return false;
           await list.updateNow((stored) => stored.filter((other) => other.id !== photo.id));
           tellPerson("Deleting a photo didn't finish last time. It is completely deleted now.");
           return true;
@@ -200,7 +192,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
         await settled(ready);
         return task();
       }),
-    [list, files],
+    [list, files, clearCopy],
   );
 
   const reload = useCallback(async () => {
@@ -211,7 +203,6 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
       if (!mounted.current) return;
       show();
       setError(null);
-      void clearLeftovers();
     } catch {
       if (!mounted.current) return;
       setLoadFailed(true);
@@ -219,7 +210,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
     } finally {
       if (mounted.current) setStatus('ready');
     }
-  }, [list, run, show, clearLeftovers]);
+  }, [list, run, show]);
 
   useEffect(() => {
     mounted.current = true;
@@ -254,9 +245,8 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
       } finally {
         show();
       }
-      void clearLeftovers();
     },
-    [list, run, show, clearLeftovers],
+    [list, run, show],
   );
 
   /** The photo's Journey as stored now. Throws unless it is active. */
@@ -272,20 +262,25 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
   const addPhoto = useCallback(
     async ({ journeyId, sourceUri, mimeType, takenAt }: AddPhotoInput) => {
       const photo = newProgressPhoto({ journeyId, takenAt, extension: photoExtension(sourceUri, mimeType) });
-      let copied = false;
+      let note: UnfinishedPhoto | null = null;
       let outcome = '';
       const tidy = async (error?: unknown) => {
-        if (!copied) return;
+        if (!note) return;
         if (error === undefined) return notes.finish(photo.id);
-        if (error instanceof FileTakenError) return notes.finish(photo.id);
+        if (error instanceof FileTakenError) {
+          // Nothing was copied, so the note may not say what the copy would have been, should it outlive this.
+          await notes.begin(photo.id, { kind: 'adding', photo }).catch(() => undefined);
+          return notes.finish(photo.id);
+        }
         const stored = list.peek();
         if (error instanceof SaveFailedError && (!stored || stored.some((other) => other.id === photo.id))) return;
         try {
-          await files.remove(photo.file);
-          outcome = "We couldn't save that photo. Nothing was saved.";
-          await notes.finish(photo.id);
+          if (await clearCopy(note)) {
+            outcome = "We couldn't save that photo. Nothing was saved.";
+            await notes.finish(photo.id);
+          } else outcome = "We couldn't save that photo. VITA can't tell whether the image left in its place is a copy of it, so it was kept.";
         } catch {
-          leftovers.add(photo.file);
+          notes.retry(photo.id, { ...note, told: true });
           outcome = "We couldn't save that photo, and a copy of it is still inside VITA. VITA will keep trying to delete the copy.";
         }
       };
@@ -294,11 +289,14 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
           const journey = await activeJourney(journeyId);
           if (!isValidPhotoTime(takenAt, journey)) throw new RefusedError("That date doesn't fit this Journey. Nothing was saved.");
           // Copied only now, once the records it belongs with are known.
-          if ([...current, ...list.held()].some(mayMean(photo)) || (await files.exists(photo.file))) {
+          if ([...current, ...list.held()].some(mayMean(photo)) || (await notes.has(photo.id)) || (await files.exists(photo.file))) {
             throw new RefusedError("We couldn't save that photo. Nothing was saved. Please add it again.");
           }
-          await notes.begin(photo.id, { kind: 'adding', photo, placeWasFree: true });
-          copied = true;
+          // If it cannot be read twice it can still be added, but a copy left behind could not be recognized.
+          const contents = await files.fingerprintOf(sourceUri).catch(() => undefined);
+          const adding: UnfinishedPhoto = { kind: 'adding', photo, contents };
+          await notes.begin(photo.id, adding);
+          note = adding;
           await files.copyIn(sourceUri, photo.file);
           return [...current, photo];
         }, tidy);
@@ -308,7 +306,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
         return null;
       }
     },
-    [files, leftovers, list, commit, activeJourney, explain],
+    [files, list, commit, activeJourney, explain, clearCopy],
   );
 
   const updateTakenAt = useCallback(

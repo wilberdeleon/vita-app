@@ -107,6 +107,11 @@ beforeEach(async () => {
     exists: async (file: string) => images.has(file),
     copyIn: async (_from: string, file: string) => void images.set(file, source),
     remove: async (file: string) => void images.delete(file),
+    fingerprintOf: async (uri: string) => {
+      const image = uri.startsWith('file:///tmp/') ? source : images.get(uri.replace('file://', ''));
+      if (image === undefined) throw new Error('no such file');
+      return `sha-${image}`;
+    },
   });
 });
 afterEach(async () => {
@@ -438,12 +443,225 @@ describe('D3: a photo whose file name is taken', () => {
     expect(await noteKeys()).toEqual([]);
   });
 
-  it('is not deleted at launch by a note that does not show the name was free', async () => {
+  it.each([['says nothing about the place', {}], ['says only that the place was free', { placeWasFree: true }]])(
+    'is not deleted at launch by an earlier version’s note that %s',
+    async (_what, more) => {
+      await put(JOURNEYS, [journey]);
+      images.set('j1/p1.jpg', 'original image');
+      await put(`${NOTES}photos:p1`, { v: 1, kind: 'adding', photo: photo('p1'), ...more });
+      const before = await everything();
+      for (let restart = 0; restart < 3; restart += 1) {
+        await launch();
+        expect([...images]).toEqual([['j1/p1.jpg', 'original image']]);
+        expect(await everything()).toEqual(before);
+        await closeApp();
+      }
+    },
+  );
+
+  /* ── D3-A ── */
+
+  describe('D3-A: a copy whose cleanup reported failure', () => {
+    const addType = (app: () => App, mimeType: string) =>
+      app().photos.addPhoto({ journeyId: 'j1', sourceUri: 'file:///tmp/x', mimeType, takenAt: new Date() });
+    /** Copying p1.jpg works but reports failure, and so does deleting it again. */
+    async function leaveCleanup(goes: boolean) {
+      await put(JOURNEYS, [journey]);
+      const { copyIn, remove } = photoFileStore;
+      photoFileStore.copyIn = async (_from, file) => { images.set(file, source); throw new Error('unknown'); };
+      photoFileStore.remove = async (file) => { if (goes) images.delete(file); throw new Error('unknown'); };
+      mockNextIds.photo = ['p1'];
+      const { app } = await launch();
+      expect(await run(() => add(app))).toBeNull();
+      expect(app().photos.lastFailure()).toContain('keep trying to delete');
+      expect(images.size).toBe(goes ? 0 : 1);
+      expect(await onlyNote()).toBe(`${NOTES}photos:p1`);
+      Object.assign(photoFileStore, { copyIn, remove });
+      return app;
+    }
+    /** Everything that gives a deferred cleanup its chance, then two restarts. */
+    async function staysExactly(app: () => App, saved: NonNullable<Awaited<ReturnType<typeof add>>>, bytes: string) {
+      const rows = await stored(PHOTOS);
+      expect(rows).toEqual([saved]);
+      const kept = async () => {
+        expect([...images]).toEqual([[saved.file, bytes]]);
+        expect(await stored(PHOTOS)).toEqual(rows);
+        expect(await noteKeys()).toEqual([]);
+      };
+      await kept();
+      await run(() => app().photos.reload());
+      await kept();
+      await run(() => app().photos.updateTakenAt(saved.id, new Date(saved.takenAt)));
+      await kept();
+      for (let restart = 0; restart < 2; restart += 1) {
+        await closeApp();
+        await launch();
+        await kept();
+      }
+    }
+    const goes: [string, boolean][] = [['went', true], ['stayed', false]];
+    const next: [string, string, string][] = [
+      ['the same file name', 'p1', 'image/jpeg'],
+      ['the same id and another type', 'p1', 'image/png'],
+      ['another file name', 'p2', 'image/jpeg'],
+    ];
+    const bytes: [string, string][] = [['another image', 'second image'], ['the same image again', 'new image']];
+    const cases = goes.flatMap(([what, gone]) => next.flatMap(([name, id, type]) => bytes.map(([which, image]) => [what, name, which, gone, id, type, image] as const)));
+
+    it.each(cases)('that %s never touches a photo added next under %s: %s', async (_a, _b, _c, gone, id, type, image) => {
+      const app = await leaveCleanup(gone);
+      source = image;
+      mockNextIds.photo = [id];
+      const saved = (await run(() => addType(app, type)))!;
+      expect(saved.file).toBe(`j1/${id}.${type === 'image/png' ? 'png' : 'jpg'}`);
+      await staysExactly(app, saved, image);
+    });
+
+    it.each(next)('keeps its responsibility, and its name, while VITA cannot check: %s', async (_name, id, type) => {
+      const app = await leaveCleanup(false);
+      const note = await raw(`${NOTES}photos:p1`);
+      const { exists } = photoFileStore;
+      photoFileStore.exists = async (file) => { if (file === 'j1/p1.jpg') throw new Error('unknown'); return images.has(file); };
+      source = 'second image';
+      mockNextIds.photo = [id];
+      const saved = await run(() => addType(app, type));
+      expect(saved === null).toBe(id === 'p1');
+      expect(await raw(`${NOTES}photos:p1`)).toBe(note);
+      expect(images.get('j1/p1.jpg')).toBe('new image');
+      photoFileStore.exists = exists;
+      await run(() => app().photos.reload());
+      expect([...images]).toEqual(saved ? [['j1/p2.jpg', 'second image']] : []);
+      expect(await noteKeys()).toEqual([]);
+    });
+
+    it('leaves an image alone that took its place, on this and every later launch', async () => {
+      const app = await leaveCleanup(true);
+      images.set('j1/p1.jpg', 'someone else’s');
+      await run(() => app().photos.reload());
+      for (let restart = 0; restart < 3; restart += 1) {
+        expect([...images]).toEqual([['j1/p1.jpg', 'someone else’s']]);
+        expect(await onlyNote()).toBe(`${NOTES}photos:p1`);
+        await closeApp();
+        await launch();
+      }
+    });
+
+    it.each([
+      ['a photo', photo('p9', 'j1/p1.jpg')],
+      ['a photo with its id and another image', photo('p1', 'j1/p1.png')],
+      ['a record VITA cannot read', { file: 'j1/p1.jpg' }],
+    ])(
+      'leaves its own image alone, and remembers it, once %s may mean it',
+      async (_who, row) => {
+        const app = await leaveCleanup(false);
+        await put(PHOTOS, [row]);
+        await run(() => app().photos.reload());
+        await closeApp();
+        await launch();
+        expect([...images]).toEqual([['j1/p1.jpg', 'new image']]);
+        expect(await stored(PHOTOS)).toEqual([row]);
+        expect(await onlyNote()).toBe(`${NOTES}photos:p1`);
+      },
+    );
+  });
+
+  /* ── D3-B ── */
+
+  describe('D3-B: an image that appears just before the copy, and a note that cannot be deleted', () => {
+    const collisions: [string, () => Error][] = [
+      ['is refused', () => new FileTakenError()],
+      ['fails without saying why', () => new Error('unknown')],
+    ];
+    const broken: [string, ('removeItem' | 'setItem')[]][] = [['deleted', ['removeItem']], ['deleted or changed', ['removeItem', 'setItem']]];
+    const cases = collisions.flatMap(([how, error]) =>
+      broken.flatMap(([what, methods]) => HOWEVER.map(([way, travel]) => [how, what, way, error, methods, travel] as const)),
+    );
+
+    it.each(cases)('is kept when the copy %s and the note cannot be %s, reopened %s', async (_a, _b, _c, error, methods, travel) => {
+      await put(JOURNEYS, [journey]);
+      await put(PHOTOS, [photo('p0')]);
+      images.set('j1/p0.jpg', 'earlier photo');
+      mockNextIds.photo = ['p1'];
+      const { copyIn } = photoFileStore;
+      photoFileStore.copyIn = async (_from, file) => {
+        images.set(file, 'someone else’s');
+        for (const method of methods) breakStorage(method, (key) => key.startsWith(NOTES));
+        throw error();
+      };
+      const { app } = await launch();
+      expect(await run(() => add(app))).toBeNull();
+      const kept = [['j1/p0.jpg', 'earlier photo'], ['j1/p1.jpg', 'someone else’s']];
+      expect([...images]).toEqual(kept);
+      expect(await onlyNote()).toBe(`${NOTES}photos:p1`);
+      await closeApp();
+      repairStorage();
+      photoFileStore.copyIn = copyIn;
+      await travel();
+      for (let restart = 0; restart < 3; restart += 1) {
+        await launch();
+        expect([...images]).toEqual(kept);
+        expect(await stored(PHOTOS)).toEqual([photo('p0')]);
+        // What VITA cannot decide, it remembers.
+        expect(await onlyNote()).toBe(`${NOTES}photos:p1`);
+        await closeApp();
+      }
+      // Nor does it stop the next photo.
+      const last = await launch();
+      expect(await run(() => add(last.app))).not.toBeNull();
+      expect(images.get('j1/p1.jpg')).toBe('someone else’s');
+      expect(images.size).toBe(3);
+    });
+
+    it('is kept even if it is the very same image, when the copy was refused', async () => {
+      await put(JOURNEYS, [journey]);
+      photoFileStore.copyIn = async (_from, file) => {
+        images.set(file, source);
+        breakStorage('removeItem', (key) => key.startsWith(NOTES));
+        throw new FileTakenError();
+      };
+      const { app } = await launch();
+      expect(await run(() => add(app))).toBeNull();
+      await closeApp();
+      repairStorage();
+      await launch();
+      expect([...images.values()]).toEqual(['new image']);
+    });
+  });
+
+  it.each(HOWEVER)('left by the app closing after its own copy is still cleaned up, reopened %s', async (_way, travel) => {
     await put(JOURNEYS, [journey]);
-    images.set('j1/p1.jpg', 'original image');
-    await put(`${NOTES}photos:p1`, { v: 1, kind: 'adding', photo: photo('p1') });
+    await closedAfter(2, add);
+    expect([...images.values()]).toEqual(['new image']);
+    await travel();
     await launch();
-    expect(images.get('j1/p1.jpg')).toBe('original image');
+    expect(images.size).toBe(0);
+    expect(await noteKeys()).toEqual([]);
+  });
+
+  it.each<[string, () => void]>([
+    ['only part of the copy', () => images.set('j1/p1.jpg', 'new im')],
+    ['contents VITA cannot read', () => { photoFileStore.fingerprintOf = async () => { throw new Error('unreadable'); }; }],
+  ])('is kept, and remembered, when what is there is %s', async (_what, change) => {
+    await put(JOURNEYS, [journey]);
+    mockNextIds.photo = ['p1'];
+    await closedAfter(2, add);
+    change();
+    const before = [...images];
+    for (let restart = 0; restart < 3; restart += 1) {
+      await launch();
+      expect([...images]).toEqual(before);
+      expect(await onlyNote()).toBe(`${NOTES}photos:p1`);
+      await closeApp();
+    }
+  });
+
+  it('can still be added when the picked image cannot be read twice', async () => {
+    await put(JOURNEYS, [journey]);
+    photoFileStore.fingerprintOf = async () => { throw new Error('unreadable'); };
+    const { app } = await launch();
+    expect(await run(() => add(app))).not.toBeNull();
+    expect(images.size).toBe(1);
+    expect(await noteKeys()).toEqual([]);
   });
 
   /* ── D6 ── */

@@ -26,6 +26,8 @@ export const photoFileStore = {
     copiedPhotos.delete(file);
   },
   uriFor: (file: string) => `file://${file}`,
+  /** Every image here is the same one. */
+  fingerprintOf: async (_uri: string) => 'image',
 };
 
 function useApp() {
@@ -183,7 +185,7 @@ export function interfere(how: How, k: number) {
   for (const name of ['setItem', 'removeItem']) wrap(storage, name, true);
   for (const name of ['getItem', 'getAllKeys']) wrap(storage, name, false);
   for (const name of ['copyIn', 'remove']) wrap(photoFileStore, name, true);
-  wrap(photoFileStore, 'exists', false);
+  for (const name of ['exists', 'fingerprintOf']) wrap(photoFileStore, name, false);
   return { reached: () => n >= k, repair: () => repairs.forEach((repair) => repair()) };
 }
 

@@ -72,6 +72,10 @@ export type Notes<N> = {
    * which brings back an earlier note under the same id.
    */
   begin(id: string, note: N): Promise<() => Promise<void>>;
+  /** Whether a readable note is stored under this id, so a new change may not take its place. */
+  has(id: string): Promise<boolean>;
+  /** Hands a note that is stored to `settle` in the next task, for a change that could not be undone yet. */
+  retry(id: string, note: N): void;
   /** Once the change is complete, or completely undone. Never rejects: see `ready`. */
   finish(id: string): Promise<void>;
 };
@@ -201,6 +205,8 @@ export function createNotes<N>(
       untried.delete(id);
       return takeBack;
     },
+    has: async (id) => (await readJson(prefix + id)) !== undefined,
+    retry: (id, note) => void untried.set(id, note),
     finish,
   };
 }

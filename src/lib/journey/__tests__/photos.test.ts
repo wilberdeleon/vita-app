@@ -34,6 +34,9 @@ jest.mock('expo-file-system', () => {
     async copy(dest: { uri: string }) {
       mockFs.copied.push({ from: this.uri, to: dest.uri });
     }
+    async digest(algorithm: string) {
+      return `${algorithm} of ${this.uri}`;
+    }
     delete() {
       mockFs.deleted.push(this.uri);
       if (!mockFs.locked) mockFs.existing.delete(this.uri);
@@ -172,6 +175,10 @@ describe('the owned file store', () => {
     expect(mockFs.created).toEqual(['file:///doc/journey-photos/j1']);
     expect(mockFs.copied).toEqual([{ from: 'file:///tmp/ImagePicker/abc.jpg', to: 'file:///doc/journey-photos/j1/photo_1.jpg' }]);
     expect(documentPhotoFileStore.uriFor('j1/photo_1.jpg')).toBe('file:///doc/journey-photos/j1/photo_1.jpg');
+  });
+
+  it('takes a fingerprint of a picked or an owned image', async () => {
+    expect(await documentPhotoFileStore.fingerprintOf('file:///tmp/a.jpg')).toBe('sha-256 of file:///tmp/a.jpg');
   });
 
   it('never copies over an image that is there', async () => {
