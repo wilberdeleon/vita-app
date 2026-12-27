@@ -4,8 +4,16 @@ import { Alert } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { ToastProvider } from '../components/ui';
 import { AuthProvider } from '../features/auth/AuthProvider';
+import { DeletionProgress, tellDeleted } from '../features/settings/DeleteEverything';
 import { RestoreRecovery } from '../features/settings/RestoreRecovery';
-import { deviceBackupFiles, recoverInterruptedRestore, useDataGeneration, useRestoreUnresolved } from '../lib/backup';
+import {
+  deviceBackupFiles,
+  recoverInterruptedRestore,
+  resumeDeletion,
+  useDataGeneration,
+  useDeletionState,
+  useRestoreUnresolved,
+} from '../lib/backup';
 import { onSettled } from '../lib/daily/unfinished';
 import { JourneyProvider, PhotosProvider, WeightProvider } from '../lib/journey';
 import { NutritionProvider } from '../lib/nutrition';
@@ -37,12 +45,23 @@ function RootStack() {
  * other, and ordering them here implies a dependency that does not exist.
  */
 /**
- * A restore that never finished is undone before anything reads a record,
- * and the person is told. Nothing renders until that is settled.
+ * Before anything reads a record, and in this order: a deletion that never
+ * finished is finished, so no journal can bring back what was deleted; then a
+ * restore that never finished is undone. The person is told. Until both are
+ * settled, nothing renders but the deletion's own screen.
  */
-function useInterruptedRestore(): boolean {
+function useUnfinishedBusiness(deleting: boolean): boolean {
+  const [checked, setChecked] = useState(false);
   const [settled, setSettled] = useState(false);
   useEffect(() => {
+    void resumeDeletion(deviceBackupFiles).then((outcome) => {
+      tellDeleted(outcome);
+      setChecked(true);
+    });
+  }, []);
+  const ready = checked && !deleting;
+  useEffect(() => {
+    if (!ready || settled) return;
     void recoverInterruptedRestore(deviceBackupFiles)
       // Not knowing is treated as unresolved; recovery marks it so.
       .catch(() => 'unresolved' as const)
@@ -55,7 +74,7 @@ function useInterruptedRestore(): boolean {
           Alert.alert('Backup restored', 'VITA now holds exactly what the backup holds.');
         }
       });
-  }, []);
+  }, [ready, settled]);
   return settled;
 }
 
@@ -65,7 +84,17 @@ export default function RootLayout() {
   const unresolved = useRestoreUnresolved();
   // A change the app closed in the middle of is put right as its records load; say so.
   useEffect(() => onSettled((message) => Alert.alert("An earlier change didn't finish", message)), []);
-  if (!useInterruptedRestore()) return null;
+  const deletion = useDeletionState();
+  const settled = useUnfinishedBusiness(deletion !== null);
+  if (deletion) {
+    return (
+      <ThemeProvider key={generation}>
+        <StatusBar style="auto" />
+        <DeletionProgress state={deletion} />
+      </ThemeProvider>
+    );
+  }
+  if (!settled) return null;
   // A restore's journal can still replace the records: nothing that writes them is mounted.
   if (unresolved) {
     return (

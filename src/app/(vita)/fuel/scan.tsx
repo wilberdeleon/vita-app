@@ -16,6 +16,7 @@ import {
   rememberFoods,
   traceBarcode,
 } from '../../../lib/nutrition';
+import { sessionEra } from '../../../lib/daily';
 import { palette, radii, spacing, typography } from '../../../theme/tokens';
 import { useTheme } from '../../../theme/ThemeProvider';
 
@@ -109,6 +110,7 @@ export default function ScanBarcode() {
 
       setState({ phase: 'looking-up', gtin });
 
+      const era = sessionEra();
       const result = await lookupBarcodeAcrossProviders(gtin, abort.signal);
 
       traceBarcode('lookup.status', result.status);
@@ -120,7 +122,7 @@ export default function ScanBarcode() {
         traceBarcode('food.vitaId', result.food.vitaId);
         // Seed the cache so Food Detail resolves it, and so Favorites and
         // Recents can reach it later without another request.
-        rememberFoods([result.food]);
+        rememberFoods([result.food], era);
         const href = `/fuel/food/${encodeURIComponent(result.food.vitaId)}${detailSuffix}`;
         traceBarcode('navigate.href', href);
         // `replace`, not `push`: backing out of Food Detail should return to

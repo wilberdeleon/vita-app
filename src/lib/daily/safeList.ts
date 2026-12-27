@@ -18,7 +18,7 @@
  */
 
 import { RecordConflictError, type HeldListener } from './storage';
-import { RefusedError, closeForRestore, reopenAfterRestore, taskRefusal } from './writeGate';
+import { RefusedError, closeForRestore, pauseRefusal, reopenAfterRestore, taskRefusal } from './writeGate';
 
 export { RefusedError } from './writeGate';
 
@@ -47,9 +47,12 @@ export function exclusive<R>(records: string, task: () => Promise<R>): Promise<R
  * Runs `task` once every change already under way has finished, refusing new
  * ones until it is done. For replacing everything at once: a restore, and the
  * backup that must hold one moment's records. See `writeGate.ts`.
+ *
+ * `evenUnresolved` is for deleting everything, which may start while a restore
+ * is unresolved: it deletes that restore's journal too.
  */
-export async function withEverythingPaused<R>(task: () => Promise<R>): Promise<R> {
-  const refusal = taskRefusal();
+export async function withEverythingPaused<R>(task: () => Promise<R>, evenUnresolved = false): Promise<R> {
+  const refusal = evenUnresolved ? pauseRefusal() : taskRefusal();
   if (refusal) throw new RefusedError(refusal);
   try {
     await closeForRestore(() => Promise.all(queues.values()));
@@ -68,7 +71,16 @@ const forgetters: (() => void)[] = [];
 export function rememberForSession(forget: () => void) {
   forgetters.push(forget);
 }
+
+let era = 0;
+/**
+ * Changes whenever every record was replaced or deleted at once. Something
+ * that began before, such as a search still waiting for its answer, compares
+ * it so as not to store what belongs to records that are gone.
+ */
+export const sessionEra = () => era;
 export function forgetSession() {
+  era += 1;
   forgetters.forEach((forget) => forget());
 }
 

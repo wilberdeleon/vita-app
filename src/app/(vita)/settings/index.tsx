@@ -193,6 +193,15 @@ export default function Settings() {
             accessibilityHint="Opens backup and restore"
             onPress={() => router.push('/settings/backup')}
           />
+          <ListRow
+            variant="flat"
+            icon="trash-outline"
+            title="Delete Everything"
+            subtitle="Remove all your records and photos from VITA"
+            chevron
+            accessibilityHint="Explains what is deleted before asking"
+            onPress={() => router.push('/settings/delete')}
+          />
         </View>
       </View>
 

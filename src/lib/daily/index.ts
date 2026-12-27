@@ -54,6 +54,8 @@ export {
   type RecordRules,
 } from './storage';
 
+export { type DeletionState } from './writeGate';
+
 export {
   RefusedError,
   SOME_HELD,
@@ -64,6 +66,7 @@ export {
   failureMessage,
   forgetSession,
   rememberForSession,
+  sessionEra,
   withEverythingPaused,
   undoAndThrow,
   type SafeList,

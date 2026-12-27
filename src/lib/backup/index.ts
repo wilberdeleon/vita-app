@@ -14,6 +14,7 @@ export {
   type RecoveryOutcome,
   type RestoreOutcome,
 } from './backup';
+export { deleteEverything, keepRecords, resumeDeletion, type DeletionOutcome } from './deletion';
 export {
   deviceBackupFiles,
   discardPickedBackup,
@@ -28,4 +29,4 @@ export {
   type PhotoFolder,
 } from './files';
 export { BACKUP_EXTENSION, BACKUP_FORMAT, BACKUP_VERSION, InvalidBackupError, sha256 } from './format';
-export { reloadEverything, useDataGeneration, useRestoreUnresolved } from './reload';
+export { reloadEverything, useDataGeneration, useDeletionState, useRestoreUnresolved } from './reload';

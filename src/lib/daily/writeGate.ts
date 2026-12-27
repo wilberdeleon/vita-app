@@ -13,15 +13,27 @@
  * - **A restore left unresolved**: its journal still decides what the records
  *   should be. The gate stays closed until the journal is settled, across
  *   launches if need be; the app shows only the recovery screen meanwhile.
+ * - **Everything being deleted**, until it is all seen to be gone, across
+ *   launches too (`backup/deletion.ts`). Anything recorded meanwhile would be
+ *   deleted with the rest.
  *
  * Every write to backed-up storage goes through `guardWrite`: `writeJson` and
  * `removeKey` in `storage.ts`, and the photo files.
  */
 
+/**
+ * `running`: everything is being deleted now. `unfinished`: that stopped, and
+ * must be tried again. `unclear`: something says the person asked for it, but
+ * is damaged, so nothing is deleted unless they ask again. `unknown`: VITA
+ * could not look whether they asked, so it does nothing until it can.
+ */
+export type DeletionState = null | 'running' | 'unfinished' | 'unclear' | 'unknown';
+
 /** A change that was turned down before anything was written. The message is for the person. */
 export class RefusedError extends Error {}
 
 const RESTORING = 'VITA is restoring a backup. Nothing was changed; try again in a moment.';
+const DELETING = "VITA hasn't finished deleting everything yet, so nothing can be added until it has. Nothing was changed.";
 const UNRESOLVED = "VITA hasn't finished a restore yet, so nothing can change until it has. Nothing was changed.";
 
 /** New coordinated tasks are refused; ones already admitted may still write. */
@@ -29,19 +41,27 @@ let closing = false;
 /** No write may start. */
 let closed = false;
 let unresolved = false;
+let deletion: DeletionState = null;
 const inFlight = new Set<Promise<unknown>>();
 const listeners = new Set<() => void>();
 
 /** Why a new coordinated task would be refused now, or `null`. */
 export function taskRefusal(): string | null {
+  if (deletion) return DELETING;
   if (unresolved) return UNRESOLVED;
   return closing || closed ? RESTORING : null;
 }
 
 /** Why a write would be refused now, or `null`. */
 export function writeRefusal(): string | null {
+  if (deletion) return DELETING;
   if (unresolved) return UNRESOLVED;
   return closed ? RESTORING : null;
+}
+
+/** Why nothing else that needs everything paused can start now, or `null`. */
+export function pauseRefusal(): string | null {
+  return closing || closed ? RESTORING : null;
 }
 
 /** Runs a write to backed-up storage, unless the gate is closed. */
@@ -88,7 +108,18 @@ export function isRestoreUnresolved(): boolean {
   return unresolved;
 }
 
-export function subscribeRestoreUnresolved(listener: () => void): () => void {
+export function setDeletionState(value: DeletionState) {
+  if (deletion === value) return;
+  deletion = value;
+  listeners.forEach((listener) => listener());
+}
+
+export function deletionState(): DeletionState {
+  return deletion;
+}
+
+/** Told when either of the two above changes. */
+export function subscribeUnresolved(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }

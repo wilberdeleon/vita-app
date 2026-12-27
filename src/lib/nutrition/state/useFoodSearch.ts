@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { searchAllProviders } from '../providers/registry';
 import type { MergedFood } from '../search/dedupe';
+import { sessionEra } from '../../daily/safeList';
 import { readQueryCache, rememberFoods, writeQueryCache } from '../search/cache';
 
 /**
@@ -77,6 +78,7 @@ export function useFoodSearch(query: string): FoodSearchState {
     controller.current = abort;
 
     const timer = setTimeout(async () => {
+      const era = sessionEra();
       try {
         const outcome = await searchAllProviders(trimmed, abort.signal);
         // A newer search started while this one was in flight.
@@ -101,8 +103,8 @@ export function useFoodSearch(query: string): FoodSearchState {
           return;
         }
 
-        writeQueryCache(trimmed, outcome.foods);
-        rememberFoods(outcome.foods);
+        writeQueryCache(trimmed, outcome.foods, era);
+        rememberFoods(outcome.foods, era);
         setResults(outcome.foods);
         setError(null);
         setStatus(outcome.foods.length > 0 ? 'results' : 'empty');

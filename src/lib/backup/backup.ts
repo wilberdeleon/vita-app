@@ -42,9 +42,9 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { forgetSession, withEverythingPaused } from '../daily/safeList';
+import { forgetSession, sessionEra, withEverythingPaused } from '../daily/safeList';
 import { NAMESPACE } from '../daily/keys';
-import { setRestoreUnresolved } from '../daily/writeGate';
+import { deletionState, guardWrite, setRestoreUnresolved } from '../daily/writeGate';
 import {
   BACKUP_EXTENSION,
   BACKUP_FORMAT,
@@ -270,6 +270,13 @@ function newOperationId(): string {
 export async function checkBackup(files: BackupFiles, uri: string): Promise<CheckedBackup> {
   const id = newOperationId();
   const staged = stagedFolder(id);
+  const era = sessionEra();
+  // Not paused, as it changes nothing in use. But if everything is deleted meanwhile, it may not add images after that.
+  const stage = (path: string, data: string) =>
+    guardWrite(async () => {
+      if (sessionEra() !== era) throw new Error('Everything was replaced or deleted since.');
+      await files.writeBase64(staged, path, data);
+    });
   let reader: Awaited<ReturnType<BackupFiles['openBackup']>> | null = null;
   try {
     const size = await files.fileBytes(uri);
@@ -310,7 +317,7 @@ export async function checkBackup(files: BackupFiles, uri: string): Promise<Chec
       } else {
         if (photos.has(item.f)) throw new InvalidBackupError(DAMAGED);
         if (photos.size >= MAX_PHOTOS) throw new InvalidBackupError(TOO_LARGE);
-        await files.writeBase64(staged, item.f, item.d);
+        await stage(item.f, item.d);
         if ((await files.digest(staged, item.f)) !== item.h) throw new InvalidBackupError(DAMAGED);
         photos.set(item.f, item.h);
       }
@@ -669,11 +676,15 @@ export type RecoveryOutcome = RestoreOutcome | 'untrusted';
  * Try Again.
  */
 export async function recoverInterruptedRestore(files: BackupFiles): Promise<RecoveryOutcome | null> {
+  // Its journal could bring back what is being deleted.
+  if (deletionState()) return 'unresolved';
   try {
     const settled = await settleJournal(files, true);
     if (settled !== 'unresolved' && settled !== 'untrusted') {
       await tidyOperations(files);
       await files.clearOutgoing().catch(() => undefined);
+      // VITA has its own copy of every photo it saved, and nothing is being picked now.
+      await files.clearOwned('picked').catch(() => undefined);
     }
     return settled === 'none' ? null : settled;
   } catch {

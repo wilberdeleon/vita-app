@@ -19,6 +19,8 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { rememberForSession, sessionEra } from '../../daily/safeList';
+import { guardWrite } from '../../daily/writeGate';
 import { StorageKeys } from '../data/keys';
 import type { VitaFood } from '../model/types';
 
@@ -32,6 +34,11 @@ type QueryEntry = { at: number; foods: VitaFood[] };
 const queryCache = new Map<string, QueryEntry>();
 /** Mirrors recent provider results so Food Detail resolves without a round-trip. */
 const foodMemo = new Map<string, VitaFood>();
+// What someone searched for goes with their records.
+rememberForSession(() => {
+  queryCache.clear();
+  foodMemo.clear();
+});
 
 function queryKey(query: string): string {
   return query.trim().toLowerCase();
@@ -47,7 +54,9 @@ export function readQueryCache(query: string): VitaFood[] | null {
   return entry.foods;
 }
 
-export function writeQueryCache(query: string, foods: VitaFood[]): void {
+/** `era`: the `sessionEra` when the search began. If everything was deleted since, nothing is kept. */
+export function writeQueryCache(query: string, foods: VitaFood[], era = sessionEra()): void {
+  if (era !== sessionEra()) return;
   if (queryCache.size >= MAX_QUERY_ENTRIES) {
     const oldest = queryCache.keys().next().value;
     if (oldest !== undefined) queryCache.delete(oldest);
@@ -58,14 +67,14 @@ export function writeQueryCache(query: string, foods: VitaFood[]): void {
 /**
  * Remembers every food a search returned so Food Detail can resolve it.
  * Writes are fire-and-forget: a failed cache write must never block the
- * user from opening a result they can already see.
+ * user from opening a result they can already see. `era` as in `writeQueryCache`.
  */
-export function rememberFoods(foods: VitaFood[]): void {
+export function rememberFoods(foods: VitaFood[], era = sessionEra()): void {
+  if (era !== sessionEra()) return;
   for (const food of foods) {
     foodMemo.set(food.vitaId, food);
-    void AsyncStorage.setItem(
-      StorageKeys.cachedFood(food.vitaId),
-      JSON.stringify({ at: Date.now(), food }),
+    void guardWrite(() =>
+      AsyncStorage.setItem(StorageKeys.cachedFood(food.vitaId), JSON.stringify({ at: Date.now(), food })),
     ).catch(() => undefined);
   }
 }
@@ -78,6 +87,7 @@ export function readCachedFoodSync(vitaId: string): VitaFood | undefined {
 export async function readCachedFood(vitaId: string): Promise<VitaFood | null> {
   const memo = foodMemo.get(vitaId);
   if (memo) return memo;
+  const era = sessionEra();
 
   try {
     const raw = await AsyncStorage.getItem(StorageKeys.cachedFood(vitaId));
@@ -85,10 +95,10 @@ export async function readCachedFood(vitaId: string): Promise<VitaFood | null> {
     const parsed = JSON.parse(raw) as { at?: number; food?: VitaFood };
     if (!parsed?.food || typeof parsed.at !== 'number') return null;
     if (Date.now() - parsed.at > FOOD_TTL_MS) {
-      void AsyncStorage.removeItem(StorageKeys.cachedFood(vitaId)).catch(() => undefined);
+      void guardWrite(() => AsyncStorage.removeItem(StorageKeys.cachedFood(vitaId))).catch(() => undefined);
       return null;
     }
-    foodMemo.set(vitaId, parsed.food);
+    if (era === sessionEra()) foodMemo.set(vitaId, parsed.food);
     return parsed.food;
   } catch {
     return null;

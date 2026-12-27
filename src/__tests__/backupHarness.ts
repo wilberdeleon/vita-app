@@ -2,7 +2,8 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256, type BackupFiles, type PhotoFolder } from '../lib/backup';
-import { setRestoreUnresolved } from '../lib/daily/writeGate';
+import type { OwnedFolder } from '../lib/backup/files';
+import { setDeletionState, setRestoreUnresolved } from '../lib/daily/writeGate';
 
 type Operation = keyof BackupFiles | 'append';
 
@@ -11,6 +12,12 @@ export type MemoryFiles = BackupFiles & {
   backups: Map<string, string>;
   journal: string | null;
   markers: Map<string, string>;
+  /** Files in VITA's own folders that VITA has no name for, by folder. */
+  stray: Map<OwnedFolder, Set<string>>;
+  /** The stored request to delete everything. */
+  deletion: string | null;
+  /** Copies iOS made of picked backups. */
+  pickedBackups: Set<string>;
   /** What `freeSpace` reports. */
   free: number | null;
   /** Makes the named operation throw at its next `from`th call, for `times` calls. */
@@ -36,6 +43,9 @@ export function memoryFiles(): MemoryFiles {
     backups: new Map(),
     journal: null,
     markers: new Map(),
+    stray: new Map(),
+    deletion: null,
+    pickedBackups: new Set(),
     free: null,
     calls,
     fail(operation, from = 1, times = Infinity) {
@@ -164,6 +174,44 @@ export function memoryFiles(): MemoryFiles {
       for (const uri of outgoing) files.backups.delete(uri);
       outgoing.clear();
     },
+    async clearOwned(name) {
+      guard('clearOwned');
+      files.stray.delete(name);
+      if (name === 'photos') folders.delete('photos');
+      if (name === 'restores') {
+        for (const folder of [...folders.keys()]) if (operationOf(folder)) folders.delete(folder);
+        files.markers.clear();
+        files.journal = null;
+      }
+      if (name === 'outgoing') {
+        for (const uri of outgoing) files.backups.delete(uri);
+        outgoing.clear();
+      }
+    },
+    async ownedLeft(name) {
+      guard('ownedLeft');
+      if ((files.stray.get(name)?.size ?? 0) > 0) return true;
+      if (name === 'photos') return folders.has('photos');
+      if (name === 'restores') return restoreLeftovers(files).length > 0 || files.journal !== null;
+      return name === 'outgoing' && outgoing.size > 0;
+    },
+    async clearPickedBackups() {
+      guard('clearPickedBackups');
+      files.pickedBackups.clear();
+      return true;
+    },
+    async readDeletion() {
+      guard('readDeletion');
+      return files.deletion;
+    },
+    async publishDeletion(text) {
+      guard('publishDeletion');
+      files.deletion = text;
+    },
+    async removeDeletion() {
+      guard('removeDeletion');
+      files.deletion = null;
+    },
   };
   return files;
 }
@@ -190,4 +238,5 @@ export function breakMultiSet(times = Infinity) {
 /** Puts the write gate back as a fresh launch has it, between tests. */
 export function resetRestoreState() {
   setRestoreUnresolved(false);
+  setDeletionState(null);
 }

@@ -1,11 +1,11 @@
 /**
- * After a restore, every provider must read the records again from nothing:
+ * After a restore or a deletion, every provider must read the records again from nothing:
  * the ones mounted hold the old ones. The root layout keys the whole tree on
  * this number, so changing it mounts everything afresh.
  */
 
 import { useSyncExternalStore } from 'react';
-import { isRestoreUnresolved, subscribeRestoreUnresolved } from '../daily/writeGate';
+import { deletionState, isRestoreUnresolved, subscribeUnresolved, type DeletionState } from '../daily/writeGate';
 
 let generation = 0;
 const listeners = new Set<() => void>();
@@ -27,5 +27,10 @@ export function useDataGeneration(): number {
 
 /** True while a restore is unresolved: the app shows only the recovery screen (see `daily/writeGate.ts`). */
 export function useRestoreUnresolved(): boolean {
-  return useSyncExternalStore(subscribeRestoreUnresolved, isRestoreUnresolved);
+  return useSyncExternalStore(subscribeUnresolved, isRestoreUnresolved);
+}
+
+/** Not `null` while everything is being deleted, or that is unfinished: the app shows only that screen. */
+export function useDeletionState(): DeletionState {
+  return useSyncExternalStore(subscribeUnresolved, deletionState);
 }

@@ -16,6 +16,7 @@ import { asyncStorageNutritionRepository } from '../data/asyncStorageRepository'
 import type { NutritionRepository } from '../data/FoodLogRepository';
 import { foodFromEntry } from '../model/foods';
 import type { FoodEntry, VitaFood } from '../model/types';
+import { sessionEra } from '../../daily/safeList';
 import { rememberFoods } from '../search/cache';
 import { useNutrition } from './NutritionProvider';
 
@@ -79,12 +80,13 @@ export function useRecentFoods(repository: NutritionRepository = asyncStorageNut
 
     void (async () => {
       try {
+        const era = sessionEra();
         const history = await repository.getRecentEntries(RECENT_MAX_DAYS);
         if (!active) return;
         const collapsed = collapseToRecents(history, RECENT_LIMIT);
         // Re-seeds the food cache from history, so opening a recent always
         // resolves in Food Detail even after the search cache expired.
-        rememberFoods(collapsed.map((recent) => recent.food));
+        rememberFoods(collapsed.map((recent) => recent.food), era);
         setRecents(collapsed);
         setLoadFailed(false);
       } catch {

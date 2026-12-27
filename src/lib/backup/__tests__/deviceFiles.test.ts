@@ -120,6 +120,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { checkBackup, createBackup, restoreBackup } from '../backup';
+import { deleteEverything, resumeDeletion } from '../deletion';
 import { deviceBackupFiles as files, previousFolder, stagedFolder } from '../files';
 import { MAX_LINE_CHARS } from '../format';
 
@@ -263,5 +264,92 @@ describe('R3: publishing the journal', () => {
     expect(mockDisk.get(image)).toEqual(mine);
     expect(await AsyncStorage.getItem('vita:v1:journey:weight')).toBe('["here"]');
     expect(mockDisk.has(JOURNAL)).toBe(false);
+  });
+});
+
+describe('deleting everything', () => {
+  const REQUEST = 'file:///app/Documents/vita-deletion.json';
+  const folder = (path: string) => {
+    const parts = path.split('/');
+    for (let i = 3; i <= parts.length; i += 1) mockDisk.set(parts.slice(0, i).join('/'), 'dir');
+  };
+  const file = (path: string) => {
+    folder(path.split('/').slice(0, -1).join('/'));
+    mockDisk.set(path, photo(3, 20));
+  };
+  const OWN = [
+    'file:///app/Documents/journey-photos/j1/a.jpg',
+    'file:///app/Documents/journey-photos/stray.jpg',
+    'file:///app/Documents/journey-photos/j1/deeper/still/b.jpg',
+    'file:///app/Documents/vita-restore/journal.json',
+    'file:///app/Documents/vita-restore/journal.next',
+    `file:///app/Documents/vita-restore/${ID}/previous/j1/a.jpg`,
+    'file:///app/Documents/vita-restore/Not An Operation/x.jpg',
+    'file:///app/Library/Caches/vita-backup/VITA backup 2026-01-01 0000.vitabackup',
+    'file:///app/Library/Caches/ImagePicker/9F.jpg',
+    'file:///app/tmp/com.vita-Inbox/VITA backup.vitabackup',
+  ];
+  const OTHERS = [
+    'file:///app/Documents/mine.pdf',
+    'file:///app/Documents/journey-photos-of-another-app/a.jpg',
+    'file:///app/Documents/My backup.vitabackup',
+    'file:///app/Library/Caches/com.apple.something/data',
+    'file:///app/tmp/com.vita-Inbox/holiday.jpg',
+    'file:///app/tmp/elsewhere/VITA backup.vitabackup',
+    'file:///private/iCloud/VITA backup.vitabackup',
+  ];
+  const paths = () => [...mockDisk].filter(([, value]) => value !== 'dir').map(([path]) => path).sort();
+
+  it('deletes every file in VITA’s own folders, known to it or not, and no other', async () => {
+    [...OWN, ...OTHERS].forEach(file);
+    await AsyncStorage.setItem('vita:v1:journey:weight', '[]');
+    expect(await deleteEverything(files)).toBe('deleted');
+    expect(paths()).toEqual([...OTHERS].sort());
+    for (const path of OTHERS) expect(mockDisk.get(path)).toEqual(photo(3, 20));
+    for (const name of ['Documents/journey-photos', 'Documents/vita-restore', 'Library/Caches/vita-backup', 'Library/Caches/ImagePicker']) {
+      expect(mockDisk.has(`file:///app/${name}`)).toBe(false);
+    }
+  });
+
+  it('works on a phone where none of the folders was ever made', async () => {
+    folder('file:///app/tmp');
+    expect(await deleteEverything(files)).toBe('deleted');
+    expect(paths()).toEqual([]);
+  });
+
+  it('stores the request whole before deleting, waiting for iOS to move it into place', async () => {
+    OWN.forEach(file);
+    let land!: () => void;
+    mockMove.before = () => new Promise<void>((resolve) => (land = resolve));
+    const deleting = deleteEverything(files);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(paths()).toEqual([...OWN, `${REQUEST}.next`].sort());
+    land();
+    await deleting;
+    expect(paths()).toEqual([]);
+  });
+
+  it.each(['before', 'after'] as const)('when the request’s move fails %s it lands, does only what the phone then says', async (when) => {
+    OWN.forEach(file);
+    mockMove[when] = async () => {
+      throw new Error('move failed');
+    };
+    const outcome = await deleteEverything(files);
+    // Landed: it is there, whole, so it counts. Not landed: nothing may be deleted.
+    expect(outcome).toBe(when === 'after' ? 'deleted' : 'unchanged');
+    expect(paths()).toEqual(when === 'after' ? [] : [...OWN].sort());
+    mockMove[when] = async () => {};
+    expect(await resumeDeletion(files)).toBeNull();
+  });
+
+  it('does not say it is done when a folder is still listed', async () => {
+    OWN.forEach(file);
+    const remove = mockDisk.delete.bind(mockDisk);
+    mockDisk.delete = (path) => (path.includes('ImagePicker') ? false : remove(path));
+    expect(await deleteEverything(files)).toBe('unresolved');
+    expect(mockDisk.has(REQUEST)).toBe(true);
+    mockDisk.delete = remove;
+    expect(await resumeDeletion(files)).toBe('deleted');
+    expect(paths()).toEqual([]);
   });
 });
