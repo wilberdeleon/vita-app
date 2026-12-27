@@ -53,12 +53,13 @@ Settings › Delete Everything. It explains, offers a backup first, and asks. It
 | Records that are damaged, contradict each other or are from a newer version, and notes about unfinished changes | The original photos in the photo library |
 | Every image in VITA's photo folder, with a record or without | Backups of the whole iPhone, in iCloud or on a computer |
 | Restore journals, and images set aside or staged by a restore | Product pictures iOS may have cached, and anything the food services logged |
-| Backups VITA still holds, and the photo picker's temporary copies | Anything stored by another app or project |
+| Backups VITA still holds, its own copy of a backup chosen to restore, whatever that file is called, and the photo picker's temporary copies | Anything stored by another app or project |
 | Saved food search results | Camera and photo permissions, which are in iOS Settings |
 
 - **VITA says it is done only after looking again** and finding none of it. Until then nothing can be recorded, a screen says it is not finished, and it carries on by itself the next time VITA opens.
-- iOS makes a temporary copy of a backup picked to restore. VITA deletes any it finds. Where it cannot look, which may include Expo Go, it says one may be left.
-- **It is not forensic erasure.** VITA asks iOS to delete files and does not overwrite the storage they were in. A stored value longer than 1,024 characters is a file of its own, and the storage library does not report a failure to delete one. If VITA's storage is otherwise empty, the whole folder is deleted, which covers that. If something other than VITA stored values there too, one could stay behind unseen.
+- **What was recorded afterwards is safe.** A press, a confirmation, an Undo or a checked backup from before the deletion counts for nothing after it. Restoring a saved backup then means choosing it again.
+- **Temporary copies of a chosen backup.** iOS makes one, in a folder that Expo Go shares between projects. VITA moves it into its own folder at once, and deletes that with everything else. It deletes nothing in iOS's folder that it was not just handed, because neither the folder nor a file's name shows whose it is. After deleting everything it looks there for VITA backups, and says one of three things: everything was deleted; the records were deleted but a backup copy remains; or the records were deleted but it could not check. The second can happen with a copy left by an earlier version, or if the app closed just as a backup was chosen.
+- **It is not forensic erasure.** VITA asks iOS to delete files and does not overwrite the storage they were in. A stored value longer than 1,024 characters is a file of its own, and the storage library does not report a failure to delete one. So such a value could stay behind unseen. VITA does not empty the whole storage folder to be sure, because something else may be stored there. This is for Phase 2.4.
 
 ## What VITA is built to do
 

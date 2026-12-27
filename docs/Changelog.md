@@ -9,7 +9,7 @@ What changed for the people using VITA, and what developers must know. Newest fi
 - **Backup & Restore** in Settings. One file with everything you have recorded, photos included, that you can keep anywhere and restore on any iPhone. Restoring checks the whole file first, shows what it holds, asks, and puts everything back if anything goes wrong.
 - If a restore can be neither completely finished nor undone, VITA keeps everything, shows a recovery screen and records nothing until it is settled, so nothing you add can be lost. Backups now also check every key and photo name (format version 2; version 1 test backups are refused, so make a new one).
 
-- **Delete Everything** in Settings: every record, photo and setting VITA keeps on your iPhone, including anything it can't read or show. It offers a backup first, asks, finishes even if VITA closes in the middle, and says it is done only once it has checked. Backups you saved elsewhere are not touched.
+- **Delete Everything** in Settings: every record, photo and setting VITA keeps on your iPhone, including anything it can't read or show. It offers a backup first, asks, finishes even if VITA closes in the middle, and says it is done only once it has checked. If iOS may still hold a temporary copy of a backup you chose, it says that instead of "Everything was deleted". Backups you saved elsewhere are not touched.
 - **VITA puts right a change the app closed in the middle of**, and says so the next time it opens: a dose marked as taken, a day cleared or put back, a dose moved to another date, a Journey being started, a photo being added or deleted. It never deletes a dose to do it.
 
 **Fixed**
