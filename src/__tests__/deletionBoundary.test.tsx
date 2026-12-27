@@ -62,7 +62,7 @@ import {
   resumeDeletion,
 } from '../lib/backup';
 import { deviceBackupFiles } from '../lib/backup/files';
-import { RefusedError, openSession, todayLogDate } from '../lib/daily';
+import { RefusedError, openSession, shiftLogDate, todayLogDate } from '../lib/daily';
 import { forgetSession } from '../lib/daily/safeList';
 import { deletionState, isRestoreUnresolved } from '../lib/daily/writeGate';
 import { WaterProvider } from '../lib/water';
@@ -391,6 +391,140 @@ describe('P2: what the app held before', () => {
     await act(async () => void (undone = await water.restoreEntry(drink('a'), 0)));
     expect(undone).toBe(true);
     expect((await stored())[`vita:v1:water:log:${TODAY}`]).toContain('"a"');
+  });
+});
+
+/**
+ * Fuel and Water keep one list per day, made when that day is first opened. A
+ * day never opened before the deletion must be as closed to them as any other.
+ */
+describe('P2-A: a day the app had not opened before everything was deleted', () => {
+  const PAST = shiftLogDate(TODAY, -1);
+  type Entry = { id: string; name?: string; amountMl?: number };
+  type Day = {
+    key: string;
+    entry(id: string): Entry;
+    edit: Partial<Entry>;
+    of(app: WholeApp): {
+      entries: readonly { id: string }[];
+      logDate: string;
+      addEntry(entry: Entry): Promise<boolean>;
+      restoreEntry(entry: Entry, index: number): Promise<boolean>;
+      updateEntry(id: string, changes: Partial<Entry>): Promise<boolean>;
+      removeEntry(id: string): Promise<boolean>;
+      selectDate(day: string): void;
+      lastFailure(): string | null;
+    };
+  };
+  const at = new Date(`${PAST}T12:00:00`).toISOString();
+  const kinds: Record<string, Day> = {
+    Fuel: {
+      key: `vita:v1:foodlog:${PAST}`,
+      entry: (id) => ({
+        id,
+        logDate: PAST,
+        loggedAt: at,
+        meal: 'Breakfast',
+        foodRef: { source: 'vita-custom', sourceId: id, vitaFoodId: `custom:${id}` },
+        name: id,
+        serving: { label: '1 bowl', quantity: 1, unit: 'bowl' },
+        nutrition: { calories: 100, protein: 1, carbs: 1, fat: 1 },
+      }),
+      edit: { name: 'changed' },
+      of: (app) => app.nutrition as never,
+    },
+    Water: {
+      key: `vita:v1:water:log:${PAST}`,
+      entry: (id) => ({ ...drink(id), logDate: PAST, loggedAt: at }),
+      edit: { amountMl: 999 },
+      of: (app) => app.water as never,
+    },
+  };
+  /** What each kept callback does. */
+  const changes: Record<string, (day: Day, app: WholeApp) => Promise<boolean>> = {
+    add: (day, app) => day.of(app).addEntry(day.entry('added')),
+    'restore, as Undo does': (day, app) => day.of(app).restoreEntry(day.entry('old'), 0),
+    edit: (day, app) => day.of(app).updateEntry('new', day.edit),
+    delete: (day, app) => day.of(app).removeEntry('new'),
+  };
+
+  for (const [name, day] of Object.entries(kinds)) {
+    for (const [change, call] of Object.entries(changes)) {
+      for (const selects of [false, true]) {
+        it(`${name}: ${change}${selects ? ', after going to that day' : ''}, is refused to the old provider`, async () => {
+          await put(day.key, [day.entry('old')]);
+          await start();
+          const old = newest();
+          await act(async () => void (await deleteEverything(files)));
+          await act(async () => reloadEverything());
+          await settle();
+          expect(newest()).not.toBe(old);
+          expect(await stored()).toEqual({});
+
+          await act(async () => void (await day.of(newest()).addEntry(day.entry('new'))));
+          const before = await stored();
+          expect(JSON.parse(before[day.key]!).map((entry: Entry) => entry.id)).toEqual(['new']);
+
+          if (selects) {
+            await act(async () => day.of(old).selectDate(PAST));
+            await settle();
+          }
+          let done: boolean | undefined;
+          await act(async () => void (done = await call(day, old)));
+          await settle();
+          expect(await stored()).toEqual(before);
+          expect(done).toBe(false);
+          expect(day.of(old).lastFailure()).toMatch(/deleted or replaced since/);
+
+          // And it is still so at the next launch.
+          await quit();
+          resetRestoreState();
+          await start();
+          await act(async () => day.of(newest()).selectDate(PAST));
+          await settle();
+          expect(day.of(newest()).entries.map((entry) => entry.id)).toEqual(['new']);
+          expect(await stored()).toEqual(before);
+        });
+      }
+    }
+
+    it(`${name}: the app as it is now can still do all of them on that day`, async () => {
+      await start();
+      await act(async () => void (await deleteEverything(files)));
+      await act(async () => reloadEverything());
+      await settle();
+      const now = () => day.of(newest());
+      await act(async () => now().selectDate(PAST));
+      await settle();
+      const saved = async () => JSON.parse((await stored())[day.key] ?? '[]') as Entry[];
+      const did: boolean[] = [];
+      const run = (task: () => Promise<boolean>) => act(async () => void did.push(await task()));
+      await run(() => now().addEntry(day.entry('new')));
+      await run(() => now().updateEntry('new', day.edit));
+      expect(await saved()).toEqual([expect.objectContaining({ id: 'new', ...day.edit })]);
+      await run(() => now().removeEntry('new'));
+      expect(await saved()).toEqual([]);
+      await run(() => now().restoreEntry(day.entry('new'), 0));
+      expect((await saved()).map((entry) => entry.id)).toEqual(['new']);
+      expect(did).toEqual([true, true, true, true]);
+    });
+  }
+
+  it('Peptides, which keep a list per day too, refuse it', async () => {
+    await start();
+    const old = newest();
+    await act(async () => void (await deleteEverything(files)));
+    await act(async () => reloadEverything());
+    await settle();
+    let answers: unknown[] = [];
+    await act(async () => {
+      answers = [
+        await old.peptides.restoreLog({ id: 'back', setupId: 's', logDate: PAST, createdAt: at } as never),
+        await old.peptides.markSkipped('s', PAST),
+      ];
+    });
+    expect(answers).toEqual([false, false]);
+    expect(await stored()).toEqual({});
   });
 });
 

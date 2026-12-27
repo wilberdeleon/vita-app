@@ -70,10 +70,10 @@ import {
   SaveFailedError,
   UnfinishedError,
   createSafeList,
-  openSession,
   rememberForSession,
   undoAndThrow,
   type SafeList,
+  type Session,
 } from '../../daily/safeList';
 import { RecordConflictError, asStored, editOf, parseStored, sameRecord, sameStored, type HeldListener } from '../../daily/storage';
 import { createNotes, isAbout, tellPerson, type DamagedNote } from '../../daily/unfinished';
@@ -226,8 +226,7 @@ async function firstWrite(log: PeptideLogEntry, write: () => Promise<unknown>) {
 const isSameEntry = (a: PeptideLogEntry, b: PeptideLogEntry) =>
   a.id === b.id && a.setupId === b.setupId && a.createdAt === b.createdAt;
 
-export function createPeptideHistory(repository: PeptideRepository) {
-  const session = openSession();
+export function createPeptideHistory(repository: PeptideRepository, session: Session) {
   function byDay<T>(
     read: (day: LogDate, onHeld: HeldListener) => Promise<T[]>,
     write: (day: LogDate, next: T[]) => Promise<void>,
@@ -236,7 +235,7 @@ export function createPeptideHistory(repository: PeptideRepository) {
     return (day: LogDate): SafeList<T> => {
       const existing = days.get(day);
       if (existing) return existing;
-      const list = createSafeList<T>(PEPTIDE_HISTORY, (onHeld) => read(day, onHeld), (next) => write(day, next));
+      const list = createSafeList<T>(session, PEPTIDE_HISTORY, (onHeld) => read(day, onHeld), (next) => write(day, next));
       days.set(day, list);
       return list;
     };

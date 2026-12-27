@@ -168,6 +168,7 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
         const existing = days.get(logDate);
         if (existing) return existing;
         const list = createSafeList<WaterEntry>(
+          session,
           dayKey(WATER_DOMAIN, logDate),
           (onHeld) => repository.getEntries(logDate, onHeld),
           (next) => repository.saveEntries(logDate, next),
@@ -177,6 +178,7 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
       },
       /** The goal is one record: a list of none or one, so it gets the same protection. */
       goal: createSafeList<WaterGoal>(
+        session,
         WaterKeys.goal,
         async () => {
           const stored = await repository.getGoal();
@@ -185,7 +187,7 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
         ([next]) => repository.saveGoal(next),
       ),
     };
-  }, [repository]);
+  }, [session, repository]);
   const failure = useRef<string | null>(null);
   const lastFailure = useCallback(() => failure.current, []);
   /** Always `false`, so a failed write can return it. */

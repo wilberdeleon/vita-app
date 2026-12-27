@@ -275,19 +275,21 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
   const lists = useMemo(
     () => ({
       setups: createSafeList<PeptideSetup>(
+        session,
         PeptideKeys.setups,
         (onHeld) => repository.getSetups(onHeld),
         (next) => repository.saveSetups(next),
       ),
       definitions: createSafeList<PeptideDefinition>(
+        session,
         PeptideKeys.customDefinitions,
         (onHeld) => repository.getCustomDefinitions(onHeld),
         (next) => repository.saveCustomDefinitions(next),
       ),
     }),
-    [repository],
+    [session, repository],
   );
-  const history = useMemo(() => createPeptideHistory(repository), [repository]);
+  const history = useMemo(() => createPeptideHistory(repository, session), [repository, session]);
   /** The definitions some routine is for, held routines included. */
   const usedDefinitions = useCallback(async () => {
     let held: readonly unknown[] = [];

@@ -128,8 +128,8 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
   const [someHeld, setSomeHeld] = useState(false);
 
   const list = useMemo(
-    () => createSafeList(JOURNEY_RECORDS, repository.getEntries, repository.saveEntries),
-    [repository],
+    () => createSafeList(session, JOURNEY_RECORDS, repository.getEntries, repository.saveEntries),
+    [session, repository],
   );
   const mounted = useRef(true);
   const failure = useRef<string | null>(null);

@@ -139,7 +139,7 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
   const [error, setError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [someHeld, setSomeHeld] = useState(false);
-  const list = useMemo(() => createSafeList(JOURNEY_RECORDS, repository.getPhotos, repository.savePhotos), [repository]);
+  const list = useMemo(() => createSafeList(session, JOURNEY_RECORDS, repository.getPhotos, repository.savePhotos), [session, repository]);
   const mounted = useRef(true);
   const failure = useRef<string | null>(null);
   const lastFailure = useCallback(() => failure.current, []);

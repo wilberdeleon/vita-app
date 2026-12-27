@@ -181,7 +181,7 @@ export async function undoAndThrow(error: unknown, undo: () => Promise<unknown>)
 
 type Change<T> = (current: T[]) => T[] | null | Promise<T[] | null>;
 
-/** Belongs to the session it was made in: once that ends it can be read, but changes nothing. */
+/** Belongs to the session it was given: once that ends it can be read, but changes nothing. */
 export type SafeList<T> = {
   /** Reads from storage. Rejects if it cannot. */
   load(): Promise<T[]>;
@@ -200,12 +200,17 @@ export type SafeList<T> = {
   updateNow(change: Change<T>): Promise<T[] | null>;
 };
 
+/**
+ * `session` is the provider's, opened when it mounted, and never opened here:
+ * a list may be made much later, such as for a day nobody had opened, and must
+ * not get a new right to change records that its provider has lost.
+ */
 export function createSafeList<T>(
+  session: Session,
   records: string,
   read: (onHeld: HeldListener) => Promise<readonly T[]>,
   write: (next: T[]) => Promise<void>,
 ): SafeList<T> {
-  const session = openSession();
   let known: T[] | null = null;
   let held: readonly unknown[] = [];
 

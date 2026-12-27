@@ -25,6 +25,7 @@ import {
 import { todayLogDate, type LogDate } from '../../daily/dates';
 import { RefusedError, SOME_HELD, createSafeList, failureMessage, type SafeList } from '../../daily/safeList';
 import { useDayRollover } from '../../daily/useDayRollover';
+import { useSession } from '../../daily/useSession';
 import { asyncStorageNutritionRepository } from '../data/asyncStorageRepository';
 import { StorageKeys } from '../data/keys';
 import type { NutritionRepository } from '../data/FoodLogRepository';
@@ -159,6 +160,7 @@ function requireEntry(entries: readonly FoodEntry[], id: string) {
 }
 
 export function NutritionProvider({ children, repository = asyncStorageNutritionRepository }: Props) {
+  const session = useSession();
   const [state, dispatch] = useReducer(reducer, {
     status: 'loading',
     logDate: todayLogDate(),
@@ -175,17 +177,20 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
     return {
       days,
       foods: createSafeList<VitaFood>(
+        session,
         StorageKeys.myFoods,
         (onHeld) => repository.getCustomFoods(onHeld),
         (next) => repository.saveCustomFoods(next),
       ),
       favorites: createSafeList<FavoriteFood>(
+        session,
         StorageKeys.favorites,
         (onHeld) => repository.getFavorites(onHeld),
         (next) => repository.saveFavorites(next),
       ),
       /** The goals are one record: a list of none or one, so they get the same protection. */
       targets: createSafeList<NutritionTargets>(
+        session,
         StorageKeys.targets,
         async () => {
           const stored = await repository.getTargets();
@@ -198,6 +203,7 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
         const existing = days.get(logDate);
         if (existing) return existing;
         const list = createSafeList<FoodEntry>(
+          session,
           StorageKeys.foodLog(logDate),
           (onHeld) => repository.getEntries(logDate, onHeld),
           (next) => repository.saveEntries(logDate, next),
@@ -206,7 +212,7 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
         return list;
       },
     };
-  }, [repository]);
+  }, [session, repository]);
   const logDateRef = useRef<LogDate>(state.logDate);
   /** False once the user has deliberately navigated to a day other than today. */
   const followToday = useRef(true);

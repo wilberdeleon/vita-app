@@ -21,7 +21,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { shiftLogDate, todayLogDate } from '../../daily';
-import { failureMessage, forgetSession } from '../../daily/safeList';
+import { failureMessage, forgetSession, openSession } from '../../daily/safeList';
 import { asyncStoragePeptideRepository as repository } from '../data/asyncStorageRepository';
 import type { RoutineDayStatus } from '../model/routine';
 import { createPeptideSetup } from '../model/setups';
@@ -95,7 +95,7 @@ async function play(seed: number, options: Options) {
   const pick = randomFrom(seed);
   const setups = [0, 1].map(() => createPeptideSetup('catalog:semaglutide', { schedule: { kind: 'daily' } }, new Date(), 'active'));
   const open = async () => {
-    const history = createPeptideHistory(repository);
+    const history = createPeptideHistory(repository, openSession());
     await history.load(60);
     return history;
   };

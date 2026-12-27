@@ -137,8 +137,8 @@ export function JourneyProvider({ children, repository = asyncStorageJourneyRepo
   const [loadFailed, setLoadFailed] = useState(false);
   const [someHeld, setSomeHeld] = useState(false);
   const list = useMemo(
-    () => createSafeList(JOURNEY_RECORDS, repository.getJourneys, repository.saveJourneys),
-    [repository],
+    () => createSafeList(session, JOURNEY_RECORDS, repository.getJourneys, repository.saveJourneys),
+    [session, repository],
   );
   const mounted = useRef(true);
 
