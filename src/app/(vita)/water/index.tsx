@@ -114,7 +114,7 @@ export default function Water() {
     // Captured before removal so Undo restores the entry to where it was,
     // not to the end of the list.
     const index = today.entries.findIndex((candidate) => candidate.id === entry.id);
-    if (!(await removeEntry(entry.id))) {
+    if (!(await removeEntry(entry.id, entry))) {
       showToast({ message: lastFailure() ?? "We couldn't remove that." });
       return;
     }

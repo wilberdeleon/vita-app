@@ -402,6 +402,8 @@ export function createPeptideHistory(repository: PeptideRepository, session: Ses
     "A dose from an unfinished change is still saved on this day, so nothing was changed. Confirm Taken with that dose's details, or delete it first.";
   const GONE = 'That log is no longer there. Nothing was changed.';
 
+  /** What was deleted here last, by id, as it was stored. */
+  const deleted = new Map<string, PeptideLogEntry>();
   const shownLog = (id: string) => logs.find((entry) => entry.id === id);
   function shownDay(setupId: string, day: LogDate): SeenDay {
     const status = statusFor(answers, setupId, day);
@@ -637,12 +639,14 @@ export function createPeptideHistory(repository: PeptideRepository, session: Ses
         // Which of two was meant is not clear, so neither goes.
         if (found.length > 1 || !isSameEntry(found[0], seen)) throw new RecordConflictError(seen.logDate);
         if (!sameRecord(found[0], seen)) throw new RefusedError(LOG_CHANGED);
+        deleted.set(id, found[0]);
         await writeLogs(seen.logDate, withoutLog(id));
       }),
 
-    /** Puts a deleted entry back exactly as it was — no new id, no new dates. */
-    restore: (entry: PeptideLogEntry) =>
+    /** Puts a deleted entry back exactly as it was stored, whatever the screen remembers — no new id, no new dates. */
+    restore: (shown: PeptideLogEntry) =>
       run(async () => {
+        const entry = deleted.get(shown.id) ?? shown;
         await requireNotElsewhere(entry);
         await writeLogs(entry.logDate, (current) => {
           const occupant = current.find((other) => other.id === entry.id);

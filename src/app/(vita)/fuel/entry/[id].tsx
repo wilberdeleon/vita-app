@@ -180,7 +180,7 @@ export default function EditLogEntry() {
 
   const handleRemove = async () => {
     const index = entries.findIndex((candidate) => candidate.id === entry.id);
-    if (!(await removeEntry(entry.id))) {
+    if (!(await removeEntry(entry.id, seen.current))) {
       showToast({ message: lastFailure() ?? "We couldn't remove that." });
       return;
     }

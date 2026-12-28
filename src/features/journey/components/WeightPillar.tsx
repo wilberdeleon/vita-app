@@ -83,7 +83,7 @@ export function WeightPillar({ data, actions, showFuture = false, historyOnly = 
   const remove = (entry: WeightEntry) => {
     closeSheet();
     void (async () => {
-      const removed = await actions!.removeEntry(entry.id);
+      const removed = await actions!.removeEntry(entry.id, entry);
       if (!removed) {
         vitaHaptic('warn');
         showToast({ message: why() });

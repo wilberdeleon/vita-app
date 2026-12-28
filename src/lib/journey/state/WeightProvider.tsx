@@ -74,10 +74,11 @@ export type WeightContextValue = WeightState & {
   addEntry: (weight: number, unit: WeightUnit, loggedAt?: Date, journeyId?: string) => Promise<boolean>;
   /** `false`, with nothing written, when no entry has this id, or it is no longer the one that was `seen`. */
   updateEntry: (id: string, changes: WeightEntryChanges, seen?: WeightEntry) => Promise<boolean>;
-  /** `false`, with nothing written, when no entry has this id. */
-  removeEntry: (id: string) => Promise<boolean>;
+  /** `false`, with nothing written, when no entry has this id, or it is no longer the one that was `seen`. */
+  removeEntry: (id: string, seen?: WeightEntry) => Promise<boolean>;
   /**
-   * Puts a removed entry back exactly as it was — same id, time and value.
+   * Puts a removed entry back exactly as it was stored, whatever the screen
+   * remembers of it — same id, time and value.
    * Powers Undo after a delete (slice 6.4). `false`, with nothing written, if
    * an entry with that id already exists.
    */
@@ -134,7 +135,7 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
   const mounted = useRef(true);
   const failure = useRef<string | null>(null);
   const lastFailure = useCallback(() => failure.current, []);
-  /** Deleted here, by id. Putting one back exactly as it was gives it no new date. */
+  /** What was deleted here last, by id, as it was stored. Putting it back exactly so gives it no new date. */
   const removed = useRef(new Map<string, WeightEntry>());
   const lookup = useRef<JourneyLookup>(NO_JOURNEYS);
   const setJourneyLookup = useCallback((next: JourneyLookup) => {
@@ -236,9 +237,10 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
   );
 
   const removeEntry = useCallback(
-    (id: string) =>
+    (id: string, seen?: WeightEntry) =>
       commit(async (current) => {
         const entry = stillThere(current, id);
+        requireUnchanged(entry, seen);
         await requireOwner(entry, false);
         removed.current.set(id, entry);
         return removeWeightEntry(current, id);
@@ -247,10 +249,12 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
   );
 
   const restoreEntry = useCallback(
-    (entry: WeightEntry) =>
+    (shown: WeightEntry) =>
       commit(async (current) => {
+        const deleted = removed.current.get(shown.id);
+        const entry = deleted ?? shown;
         if (current.some((existing) => existing.id === entry.id)) throw new RefusedError('That entry is already there.');
-        await requireOwner(entry, !sameStored(removed.current.get(entry.id), entry));
+        await requireOwner(entry, !deleted);
         return addWeightEntry(current, entry);
       }),
     [commit, requireOwner],

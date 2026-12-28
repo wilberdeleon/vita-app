@@ -9,6 +9,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 jest.mock('../lib/haptics', () => ({ vitaHaptic: () => undefined }));
 let mockParams: Record<string, string> = {};
 jest.mock('expo-router', () => ({
+  useFocusEffect: () => undefined,
   router: { back: jest.fn(), push: jest.fn(), replace: jest.fn(), dismissTo: jest.fn(), dismissAll: jest.fn(), canDismiss: () => true },
   Redirect: () => null,
   useLocalSearchParams: () => mockParams,
@@ -16,13 +17,16 @@ jest.mock('expo-router', () => ({
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
-import { AppState, Text } from 'react-native';
+import { Alert, AppState, Text } from 'react-native';
 import { act, type ReactTestRenderer } from 'react-test-renderer';
 import JourneyTab from '../app/(vita)/(tabs)/journey';
 import EditFood from '../app/(vita)/fuel/entry/[id]';
+import FoodLog from '../app/(vita)/fuel/log';
+import EditDose from '../app/(vita)/peptides/log/[id]';
 import Peptides from '../app/(vita)/peptides/index';
 import EditSetup from '../app/(vita)/peptides/setup/[id]';
 import EditWater from '../app/(vita)/water/entry/[id]';
+import Water from '../app/(vita)/water/index';
 import { toLogDate, todayLogDate } from '../lib/daily';
 import { createEntry, type VitaFood } from '../lib/nutrition';
 import { createPeptideSetup } from '../lib/peptides';
@@ -316,5 +320,171 @@ describe('a form left open while what it edits was changed elsewhere', () => {
     await press(tree, 'Save changes');
     expect(router.back).toHaveBeenCalled();
     expect((await json(key))[0].enteredAmount).toBe(12);
+  });
+});
+
+describe('Delete and Undo, when what is stored is not what the screen shows', () => {
+  const TODAY = todayLogDate();
+  const STAMP = new Date(`${TODAY}T00:00:01`).toISOString();
+  const drink = { ...createWaterEntry({ amount: 8, unit: 'floz' }), later: 'kept' };
+  const food: VitaFood = {
+    vitaId: 'vita-custom:oats', source: 'vita-custom', sourceId: 'oats', name: 'Oats',
+    servings: [{ label: '1 cup', quantity: 1, unit: 'cup', nutrition: { calories: 300, protein: 10, carbs: 54, fat: 5 } }],
+    defaultServingIndex: 0, isCustom: true, fetchedAt: STAMP,
+  };
+  const meal = { ...createEntry({ food, servingIndex: 0, quantity: 1, meal: 'Breakfast' }), later: 'kept' };
+  const weighed = { id: 'w', journeyId: 'j1', weightKg: 80, enteredUnit: 'kg', loggedAt: STAMP, later: 'kept' };
+  const routine = createPeptideSetup('catalog:semaglutide', { schedule: { kind: 'daily' } }, new Date(STAMP), 'active');
+  const dose = {
+    id: 'd', setupId: routine.id, definitionId: routine.definitionId, logDate: TODAY, loggedAt: STAMP,
+    amount: { authoredAmount: 2, authoredUnit: 'mg', amountMcg: 2000 }, createdAt: STAMP, updatedAt: STAMP, later: 'kept',
+  };
+  const journey = { id: 'j1', name: 'Chapter', startDate: TODAY, plannedEndDate: '2099-12-31', status: 'active', createdAt: STAMP };
+
+  type Case = {
+    key: string;
+    stored: { id: string };
+    /** What someone changed since, seen on screen or not. */
+    newer: object;
+    screen: React.ReactElement;
+    remove: (tree: ReactTestRenderer) => Promise<void>;
+    /** Changes it in the app itself, while the screen stays open. */
+    edit?: (app: Awaited<ReturnType<typeof launch>>['app']) => Promise<boolean>;
+  };
+  const confirmed = async (tree: ReactTestRenderer, label: string | RegExp) => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await press(tree, label);
+    const choices = alert.mock.calls[alert.mock.calls.length - 1][2]!;
+    await act(async () => choices.find(({ text }) => text === 'Delete')!.onPress!());
+    await settle();
+  };
+  const CASES: Record<string, Case> = {
+    'Water, from its editor': {
+      key: `vita:v1:water:log:${TODAY}`, stored: drink, newer: { enteredAmount: 20, amountMl: 591 }, screen: <EditWater />,
+      remove: (tree) => press(tree, 'Remove entry'),
+      edit: (app) => app().water.updateEntry(drink.id, { enteredAmount: 20, amountMl: 591 }),
+    },
+    'Water, from the list': {
+      key: `vita:v1:water:log:${TODAY}`, stored: drink, newer: { enteredAmount: 20, amountMl: 591 }, screen: <Water />,
+      remove: async (tree) => {
+        await press(tree, /entries|entry|drink/i);
+        await press(tree, /^Remove /);
+      },
+    },
+    'Fuel, from its editor': {
+      key: `vita:v1:foodlog:${TODAY}`, stored: meal, newer: { meal: 'Dinner' }, screen: <EditFood />,
+      remove: (tree) => press(tree, /^Remove Oats from log/),
+      edit: (app) => app().nutrition.updateEntry(meal.id, { meal: 'Dinner' }),
+    },
+    'Fuel, from the list': {
+      key: `vita:v1:foodlog:${TODAY}`, stored: meal, newer: { meal: 'Dinner' }, screen: <FoodLog />,
+      remove: (tree) => press(tree, /^Remove Oats/),
+    },
+    'Weight, from its editor': {
+      key: 'vita:v1:journey:weight', stored: weighed, newer: { weightKg: 90 }, screen: <JourneyTab />,
+      remove: async (tree) => {
+        await confirmed(tree, 'Delete this weight entry');
+      },
+      edit: (app) => app().weight.updateEntry('w', { weight: { value: 90, unit: 'kg' } }),
+    },
+    'A dose, from its editor': {
+      key: `vita:v1:peptides:log:${TODAY}`, stored: dose, newer: { notes: 'after breakfast' }, screen: <EditDose />,
+      remove: (tree) => confirmed(tree, 'Delete log'),
+    },
+  };
+  const undo = async (tree: ReactTestRenderer) => {
+    const [button] = tree.root.findAll(
+      (node) => typeof node.props.onPress === 'function' && node.findAllByType(Text).some((text) => text.props.children === 'Undo'),
+    ).slice(-1);
+    await act(async () => button.props.onPress());
+    await settle();
+  };
+
+  for (const [name, { key, stored: entry, newer, screen, remove, edit }] of Object.entries(CASES)) {
+    describe(name, () => {
+      const open = async () => {
+        await put('vita:v1:journey:journeys', [journey]);
+        await put('vita:v1:peptides:setups', [routine]);
+        await put(key, [entry]);
+        mockParams = { id: entry.id };
+        const app = await launch(screen);
+        // The weight editor is a sheet, opened from the history.
+        if (name.startsWith('Weight')) {
+          await press(app.tree, 'Journey, Weight');
+          await act(async () => app.tree.root.findAll((node) => node.props.accessibilityHint === 'Opens this entry to edit or delete it')[0].props.onPress());
+          await settle();
+        }
+        return app;
+      };
+
+      it('does not delete a newer version than the one on screen, so no Undo can bring the older one back', async () => {
+        const { tree } = await open();
+        const changed = JSON.stringify([{ ...entry, ...newer }]);
+        await put(key, changed);
+        await remove(tree);
+        expect(await raw(key)).toBe(changed);
+        expect(words(tree)).toMatch(/changed since/);
+        expect(words(tree)).not.toMatch(/Undo/);
+      });
+
+      if (edit) {
+        it('nor one that was changed in VITA while it was open', async () => {
+          const { app, tree } = await open();
+          await act(async () => void (await edit(app)));
+          const changed = await raw(key);
+          expect(changed).not.toBe(JSON.stringify([entry]));
+          await remove(tree);
+          expect(await raw(key)).toBe(changed);
+          expect(words(tree)).toMatch(/changed since/);
+        });
+      }
+
+      it('Undo brings back exactly what was deleted, with what VITA does not know in it', async () => {
+        const { tree } = await open();
+        // Nothing the person could see, so it may be deleted.
+        const stored = JSON.stringify([{ ...entry, later: 'and changed', added: { since: [1, 2] } }]);
+        await put(key, stored);
+        await remove(tree);
+        expect(await raw(key)).toBeNull();
+        await undo(tree);
+        expect(await json(key)).toEqual(JSON.parse(stored));
+      });
+
+      it('Undo does not replace one that was recorded again since', async () => {
+        const { tree } = await open();
+        await remove(tree);
+        const again = JSON.stringify([{ ...entry, ...newer }]);
+        await put(key, again);
+        await undo(tree);
+        expect(await raw(key)).toBe(again);
+        expect(words(tree)).toMatch(/couldn't undo that/);
+      });
+    });
+  }
+
+  it('an older Undo does not bring back an older version once a newer one was deleted', async () => {
+    const key = `vita:v1:water:log:${TODAY}`;
+    await put(key, [drink]);
+    const { app } = await launch();
+    const [first] = app().water.entries;
+    await act(async () => void (await app().water.removeEntry(drink.id, first)));
+    await act(async () => void (await app().water.restoreEntry(first, 0)));
+    await act(async () => void (await app().water.updateEntry(drink.id, { enteredAmount: 20, amountMl: 591 })));
+    const newer = await json(key);
+    await act(async () => void (await app().water.removeEntry(drink.id)));
+    await act(async () => void (await app().water.restoreEntry(first, 0)));
+    expect(await json(key)).toEqual(newer);
+  });
+
+  it('Undo of adding a food does not delete it once it was changed', async () => {
+    const key = `vita:v1:foodlog:${TODAY}`;
+    const { app } = await launch();
+    const added = createEntry({ food, servingIndex: 0, quantity: 1, meal: 'Breakfast' });
+    await act(async () => void (await app().nutrition.addEntry(added)));
+    await act(async () => void (await app().nutrition.updateEntry(added.id, { meal: 'Dinner' })));
+    let undone!: boolean;
+    await act(async () => void (undone = await app().nutrition.removeEntry(added.id, added)));
+    expect(undone).toBe(false);
+    expect(await json(key)).toHaveLength(1);
   });
 });

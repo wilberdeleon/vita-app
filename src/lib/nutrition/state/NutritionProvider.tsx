@@ -123,7 +123,8 @@ export type NutritionContextValue = NutritionState & {
   addEntry: (entry: FoodEntry) => Promise<boolean>;
   /** Refused if the entry is no longer the one that was `seen`. */
   updateEntry: (id: string, changes: Partial<Omit<FoodEntry, 'id' | 'logDate'>>, seen?: FoodEntry) => Promise<boolean>;
-  removeEntry: (id: string) => Promise<boolean>;
+  /** Refused if the entry is no longer the one that was `seen`. */
+  removeEntry: (id: string, seen?: FoodEntry) => Promise<boolean>;
   /** Re-inserts a removed entry in its original position — powers Undo. */
   restoreEntry: (entry: FoodEntry, index: number) => Promise<boolean>;
   /**
@@ -330,23 +331,30 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
     [changeDay, dayOf],
   );
 
+  /** What was deleted here last, by id, as it was stored. Undo puts back this, never what a screen remembers. */
+  const removed = useRef(new Map<string, { entry: FoodEntry; index: number }>());
   const removeEntry = useCallback(
-    (id: string) =>
+    (id: string, seen?: FoodEntry) =>
       changeDay(dayOf(id), (current) => {
         requireEntry(current, id);
+        const index = current.findIndex((entry) => entry.id === id);
+        requireUnchanged(current[index], seen);
+        removed.current.set(id, { entry: current[index], index });
         return current.filter((entry) => entry.id !== id);
       }),
     [changeDay, dayOf],
   );
 
   const restoreEntry = useCallback(
-    (entry: FoodEntry, index: number) =>
-      changeDay(entry.logDate, (current) => {
+    (shown: FoodEntry, position: number) => {
+      const { entry, index } = removed.current.get(shown.id) ?? { entry: shown, index: position };
+      return changeDay(entry.logDate, (current) => {
         if (current.some((existing) => existing.id === entry.id)) throw new RefusedError('That entry is already there.');
         const next = [...current];
         next.splice(Math.min(Math.max(index, 0), next.length), 0, entry);
         return next;
-      }),
+      });
+    },
     [changeDay],
   );
 

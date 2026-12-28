@@ -194,7 +194,7 @@ export default function FoodDetail() {
     showToast({
       message: `Logged · ${food.name} — ${formatCalories(entry.nutrition.calories)} cal`,
       actionLabel: 'Undo',
-      onAction: undo(() => removeEntry(entry.id), lastFailure),
+      onAction: undo(() => removeEntry(entry.id, entry), lastFailure),
     });
 
     /**
