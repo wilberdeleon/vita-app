@@ -42,7 +42,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { UnreadableDataError, allKeys, flushIndex, readTexts } from '../daily/storage';
+import { UnreadableDataError, allKeys, flushIndex, readTexts, settleStorage } from '../daily/storage';
 import { forgetSession, onceEverythingPaused, openSession, sessionEra, withEverythingPaused, type Session } from '../daily/safeList';
 import { NAMESPACE } from '../daily/keys';
 import {
@@ -80,7 +80,7 @@ import {
   sha256,
 } from './format';
 import { OPERATION_ID, newOperationId, previousFolder, stagedFolder, type BackupFiles } from './files';
-import { forgetUnread } from './installed';
+import { anyStored, forgetUnread, keepEvidence, noteMissing, willRestore } from './installed';
 
 /* ── what a set of records holds ──────────────────────────────────────── */
 
@@ -182,6 +182,8 @@ export class BackupNotMadeError extends Error {}
 const NO_SPACE_TO_BACK_UP = "There isn't enough free space on this iPhone to create a backup. Nothing was changed.";
 const TOO_LARGE_TO_BACK_UP =
   'Your records are larger than a VITA backup can hold, so no backup was made. Nothing was changed.';
+const UNSETTLED_RECORDS =
+  "An earlier change couldn't be saved, and VITA can't tell what iOS stored, so no backup was made. Nothing was changed. Make sure this iPhone has free space, then close VITA completely and open it again.";
 const UNREADABLE_RECORDS = "VITA couldn't read all of your records, so no backup was made. Nothing was changed.";
 
 export function backupName(now: Date): string {
@@ -195,6 +197,9 @@ const valuesChars = (values: ReadonlyMap<string, string>) => [...values].reduce(
 export function createBackup(files: BackupFiles, app: string, now = new Date()): Promise<CreatedBackup> {
   // Paused, so the records and images in it are from the same moment.
   return withEverythingPaused(async () => {
+    await settleStorage().catch(() => {
+      throw new BackupNotMadeError(UNSETTLED_RECORDS);
+    });
     let values: Map<string, string>;
     try {
       values = await storedValues();
@@ -557,7 +562,8 @@ type Settled = 'none' | 'restored' | 'unchanged' | 'unresolved' | 'untrusted';
  * is done: from then on the app is open.
  *
  * - Its marker is valid, or the phone holds exactly its result: finished, so
- *   it is only closed.
+ *   it is only closed. If the records are gone since, that is not said to be a
+ *   restore: `findRecords` tells the person, as nothing here can.
  * - No marker, and not its result: it stopped partway, so it is put back, but
  *   only when `mayPutBack`: at launch or from the recovery screen, where
  *   nothing can have been saved since.
@@ -575,9 +581,13 @@ async function settleJournal(files: BackupFiles, mayPutBack: boolean): Promise<S
     }
     const marker = await files.readMarker(journal.id);
     if (marker === markerText(journal) || (await holdsResult(files, journal))) {
+      // Nothing could be recorded or deleted since, so if there is nothing now, iOS has lost it.
+      const lost = !(await anyStored()) && !(await holdsResult(files, journal));
+      if (lost) await noteMissing(files);
+      else await keepEvidence(files);
       if (await close(files, journal)) {
         forgetSession();
-        return 'restored';
+        return lost ? 'none' : 'restored';
       }
     } else if (marker !== null) {
       setRestoreUnresolved(true);
@@ -614,6 +624,9 @@ export function restoreBackup(files: BackupFiles, backup: CheckedBackup): Promis
     // 2. Record what is there now, and publish it.
     let journal: Journal;
     try {
+      // The journal must hold what is stored, not what iOS only has in memory.
+      await settleStorage();
+      await willRestore(files, [...backup.values.keys()]);
       const paths = await files.list('photos');
       const previousPhotos: [string, string][] = [];
       for (const path of paths) previousPhotos.push([path, await files.digest('photos', path)]);

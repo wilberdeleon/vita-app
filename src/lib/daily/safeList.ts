@@ -17,7 +17,7 @@
  * that already holds its lock must use the `…Now` methods.
  */
 
-import { RecordConflictError, forgetFailures, sameRecord, type HeldListener } from './storage';
+import { RecordConflictError, UnsettledError, forgetFailures, sameRecord, type HeldListener } from './storage';
 import { RefusedError, closeForRestore, guardWrite, pauseRefusal, reopenAfterRestore, taskRefusal } from './writeGate';
 
 export { RefusedError } from './writeGate';
@@ -154,10 +154,11 @@ export class SaveFailedError extends Error {
 /**
  * For a form that was open on `seen`: throws if the stored record is no longer
  * that, so an old form cannot undo a newer change. `next` is what it would
- * store: if that is there already, an earlier try worked after all.
+ * store: if that is there already, an earlier try worked after all. Without
+ * it, for a deletion: only what the person saw may go.
  */
-export function requireUnchanged(stored: object, seen: object | undefined, next: object) {
-  if (!seen || sameRecord(stored, seen) || sameRecord(stored, next)) return;
+export function requireUnchanged(stored: object, seen: object | undefined, next?: object) {
+  if (!seen || sameRecord(stored, seen) || (next && sameRecord(stored, next))) return;
   throw new RefusedError('This has changed since you opened it. Nothing was changed. Go back and open it again to see the latest.');
 }
 
@@ -167,7 +168,7 @@ export function failureMessage(error: unknown, unchanged: string): string {
   if (error instanceof RecordConflictError) {
     return "VITA has two different saved versions of this, so it can't be changed yet. Both have been kept.";
   }
-  if (error instanceof SaveFailedError && !error.unchanged) {
+  if (error instanceof UnsettledError || (error instanceof SaveFailedError && !error.unchanged)) {
     return "VITA can't tell whether that was saved. Check before you try again.";
   }
   return unchanged;
@@ -246,7 +247,7 @@ export function createSafeList<T>(
       if (error instanceof RecordConflictError || error instanceof RefusedError) throw error;
       // A rejected write may still have landed, so ask.
       const after = await loadNow().catch(() => null);
-      throw new SaveFailedError(JSON.stringify(after) === before);
+      throw new SaveFailedError(!(error instanceof UnsettledError) && JSON.stringify(after) === before);
     }
     known = next;
     return next;

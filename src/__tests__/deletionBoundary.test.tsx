@@ -135,6 +135,7 @@ beforeEach(async () => {
   files.markers.clear();
   files.journal = null;
   files.deletion = null;
+  files.installed = null;
   resetRestoreState();
   mockApps.length = 0;
   await put('vita:v1:journey:weight', [{ id: 'old', loggedAt: '2026-12-01T08:00:00.000Z', weightKg: 80, enteredUnit: 'kg' }]);
@@ -605,7 +606,7 @@ describe('P5: values that are not VITA’s', () => {
       let empty = 0;
       mock.mockImplementation(async () => {
         const keys = await working();
-        if (keys.length === 0 && (empty += 1) === at) await AsyncStorage.setItem('other-project', 'theirs');
+        if (keys.every((key: string) => key === 'vita:installed') && (empty += 1) === at) await AsyncStorage.setItem('other-project', 'theirs');
         return keys;
       });
       const outcome = await deleteEverything(files);

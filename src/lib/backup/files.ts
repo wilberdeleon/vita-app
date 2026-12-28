@@ -162,15 +162,30 @@ const listed = (parent: Directory, name: string) => {
 
 /* Small files of VITA's own, beside everything else. */
 const readNote = async (name: string) => (listed(Paths.document, name) ? new File(Paths.document, name).text() : null);
+/**
+ * iOS cannot rename over a file, so for a moment while one is replaced only
+ * the new one is there: whole, as `<name>.next`.
+ */
 async function publishNote(name: string, text: string) {
-  const aside = new File(Paths.document, `${name}.next`);
-  if (aside.exists) aside.delete();
-  await aside.write(text);
-  if ((await new File(Paths.document, `${name}.next`).text()) !== text) throw new Error('It did not read back.');
   const target = new File(Paths.document, name);
-  if (target.exists) target.delete();
+  const aside = new File(Paths.document, `${name}.next`);
+  if (aside.exists) {
+    // One left when a replacement was cut short may be the only one.
+    if (target.exists) aside.delete();
+    else await new File(Paths.document, `${name}.next`).move(target);
+  }
+  const next = new File(Paths.document, `${name}.next`);
+  try {
+    await next.write(text);
+    if ((await new File(Paths.document, `${name}.next`).text()) !== text) throw new Error('It did not read back.');
+  } catch (error) {
+    deleteQuietly(next);
+    throw error;
+  }
+  const replaced = new File(Paths.document, name);
+  if (replaced.exists) replaced.delete();
   // A rename: it is either all there or not there.
-  await aside.move(target);
+  await next.move(replaced);
 }
 async function removeNote(name: string) {
   for (const each of [name, `${name}.next`]) {
@@ -403,7 +418,8 @@ export const deviceBackupFiles: BackupFiles = {
   readDeletion: () => readNote(DELETION),
   publishDeletion: (text) => publishNote(DELETION, text),
   removeDeletion: () => removeNote(DELETION),
-  readInstalled: () => readNote(INSTALLED),
+  // Taken for missing, it would say that nothing was ever kept here.
+  readInstalled: async () => (await readNote(INSTALLED)) ?? readNote(`${INSTALLED}.next`),
   publishInstalled: (text) => publishNote(INSTALLED, text),
   removeInstalled: () => removeNote(INSTALLED),
 };

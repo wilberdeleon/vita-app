@@ -42,17 +42,19 @@
  * ## What it cannot see
  *
  * iOS keeps each long value in a file of its own, and does not say when that
- * file could not be removed. So its content is replaced by blanks first, which
- * iOS does report. And if the index was ever lost (`installed.ts`), there may
- * be such files that VITA has no name for. Then it says it cannot be sure.
+ * file could not be removed. So the content of every value is replaced by long
+ * blanks first, which iOS does report: also of short ones, because one that was
+ * long before may have left its file. And if the index was ever lost
+ * (`installed.ts`), before this or while it was unfinished, there may be such
+ * files that VITA has no name for. Then it says it cannot be sure.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { forgetSession, onceEverythingPaused, openSession, withEverythingPaused, type Session } from '../daily/safeList';
-import { UnreadableDataError, allKeys, flushIndex, forgetLost, readTexts } from '../daily/storage';
+import { allKeys, flushIndex, forgetLost } from '../daily/storage';
 import { deletionState, onReopen, setDeletionState, setRestoreUnresolved } from '../daily/writeGate';
 import { OWNED_FOLDERS, type BackupFiles } from './files';
-import { evidence, forgetInstalled, watchRecords } from './installed';
+import { MARK, evidence, forgetInstalled, indexLost, keepEvidence, watchRecords } from './installed';
 
 /** The whole of it, so a damaged one is never taken for the person's request. */
 const REQUEST = '{"t":"vita-deletion","v":1}';
@@ -88,31 +90,33 @@ export type DeletionOutcome =
   | 'unchanged'
   | 'unresolved';
 
-const ownKeys = async (list = AsyncStorage.getAllKeys) => (await list()).filter((key) => key.startsWith(OWN_KEYS));
+const valuesLeft = async (list = AsyncStorage.getAllKeys) => (await list()).filter((key) => key.startsWith(OWN_KEYS) && key !== MARK);
 
 /**
- * Rejects unless every value of VITA's is gone from the phone, and not only
- * from memory. Never clears the whole storage, even when nothing else is
- * listed: something else may be stored there a moment later.
+ * Rejects unless every value of VITA's but `MARK` is gone from the phone, and
+ * not only from memory. Never clears the whole storage, even when nothing else
+ * is listed: something else may be stored there a moment later.
  */
 async function clearStored(files: BackupFiles): Promise<void> {
-  const { unread } = await evidence(files);
-  // Those that could not be read too: their files are still there, under the same names.
-  const keys = [...new Set([...(await ownKeys(allKeys)), ...unread])];
-  const values = await readTexts(keys).catch((error: unknown) => {
-    // Which ones is not known, so all of them are replaced.
-    if (error instanceof UnreadableDataError) return new Map<string, string>();
-    throw error;
-  });
-  const long = keys.filter((key) => (values.get(key)?.length ?? BLANK.length) >= BLANK.length);
-  if (long.length > 0) await AsyncStorage.multiSet(long.map((key) => [key, BLANK]));
+  const { unread, restoring } = await evidence(files);
+  // Those that no index may name too: their files are still there, under the same names.
+  const keys = [...new Set([...(await valuesLeft(allKeys)), ...unread, ...restoring])];
+  // Short ones as well: a value that was long once may still have its file.
+  if (keys.length > 0) await AsyncStorage.multiSet(keys.map((key) => [key, BLANK]));
   // It can report failure and have worked, or the reverse. What follows finds out.
   if (keys.length > 0) await AsyncStorage.multiRemove(keys).catch(() => undefined);
-  if ((await ownKeys()).length > 0) throw new Error('Some values are still stored.');
+  if ((await valuesLeft()).length > 0) throw new Error('Some values are still stored.');
   // iOS answers from memory, so a list without them does not prove the index
   // on disk has let them go. Storing something writes that index again.
   await flushIndex();
-  if ((await ownKeys()).length > 0) throw new Error('Some values are still stored.');
+  if ((await valuesLeft()).length > 0) throw new Error('Some values are still stored.');
+}
+
+/** Last of all: until then, its absence says that the index was lost (`installed.ts`). Rejects unless it is gone. */
+async function clearMark(): Promise<void> {
+  await AsyncStorage.removeItem(MARK).catch(() => undefined);
+  await flushIndex();
+  if ((await AsyncStorage.getItem(MARK)) !== null) throw new Error('It is still there.');
 }
 
 /** Deletes all of it, then looks. Resolves whether it is all gone; never rejects. */
@@ -129,14 +133,24 @@ async function erase(files: BackupFiles): Promise<boolean> {
 const AFTERWARDS = { none: 'deleted', left: 'copies-left', unknown: 'copies-unknown' } as const;
 const UNSURE = { none: 'values-unknown', left: 'values-unknown-copies-left', unknown: 'values-unknown' } as const;
 
-async function finish(files: BackupFiles, unsure: boolean): Promise<DeletionOutcome> {
+async function finish(files: BackupFiles, asUnsure: boolean): Promise<DeletionOutcome> {
   setDeletionState('running');
-  const gone =
-    (await erase(files)) &&
-    (await forgetInstalled(files, unsure).then(
-      () => true,
-      () => false,
-    ));
+  let unsure = asUnsure;
+  let gone = false;
+  try {
+    // Each time: the index may have been lost since the person asked. Before
+    // anything is deleted, because what shows it goes too.
+    unsure = (await indexLost(files)) || unsure;
+    // So that a loss from here on is noticed too, if this is interrupted.
+    if ((await valuesLeft()).length > 0) await keepEvidence(files).catch(() => undefined);
+    if (await erase(files)) {
+      await forgetInstalled(files, unsure);
+      await clearMark();
+      gone = true;
+    }
+  } catch {
+    // Not all of it is known to be gone.
+  }
   if (gone) {
     const copies = await files.otherBackupCopies().catch(() => 'unknown' as const);
     await files.removeDeletion().catch(() => undefined);
@@ -167,8 +181,8 @@ async function request(files: BackupFiles): Promise<string | false | null> {
   try {
     stored = await files.readDeletion();
     if (stored !== null && isRequest(stored)) return stored;
-    const { lostIndex } = await evidence(files).catch(() => ({ lostIndex: true }));
-    await files.publishDeletion(lostIndex ? REQUEST_UNSURE : REQUEST).catch(() => undefined);
+    const unsure = await indexLost(files).catch(() => true);
+    await files.publishDeletion(unsure ? REQUEST_UNSURE : REQUEST).catch(() => undefined);
     stored = await files.readDeletion();
   } catch {
     stored = 'unknown';

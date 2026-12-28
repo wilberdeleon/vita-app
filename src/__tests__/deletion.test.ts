@@ -433,7 +433,8 @@ describe('nothing brings it back', () => {
     await expect(writeJson('vita:v1:water:goal', 1)).rejects.toBeInstanceOf(RefusedError);
     rememberFoods([{ vitaId: 'usda:9' } as VitaFood]);
     await Promise.resolve();
-    expect(own(await onDisk(files))).toEqual([]);
+    // No record. This one says that the index was not lost meanwhile, and goes last.
+    expect(own(await onDisk(files))).toEqual(['vita:installed']);
   });
 
   it('not a change already under way: it is waited for, then deleted with the rest', async () => {

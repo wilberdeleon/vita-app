@@ -367,6 +367,37 @@ describe('deleting everything', () => {
   });
 });
 
+describe('the file that says records were kept here', () => {
+  const NOTE = 'file:///app/Documents/vita-installed.json';
+
+  it.each(['before', 'after'] as const)('is never taken for missing, or lost, when replacing it stops %s the new one is moved', async (when) => {
+    await files.publishInstalled('first');
+    mockMove[when] = async () => {
+      throw new Error('VITA closed');
+    };
+    await expect(files.publishInstalled('second')).rejects.toThrow();
+    mockMove[when] = async () => {};
+    expect(await files.readInstalled()).toBe('second');
+    await files.publishInstalled('third');
+    expect(await files.readInstalled()).toBe('third');
+    expect(mockDisk.has(`${NOTE}.next`)).toBe(false);
+    await files.removeInstalled();
+    expect(await files.readInstalled()).toBeNull();
+  });
+
+  it('keeps the only copy when the next one cannot be written', async () => {
+    await files.publishInstalled('first');
+    mockDisk.set(`${NOTE}.next`, mockDisk.get(NOTE)!);
+    mockDisk.delete(NOTE);
+    mockMove.before = async () => {
+      throw new Error('move failed');
+    };
+    await expect(files.publishInstalled('second')).rejects.toThrow();
+    mockMove.before = async () => {};
+    expect(await files.readInstalled()).toBe('first');
+  });
+});
+
 describe('copies of a backup that iOS makes', () => {
   const INBOX = 'file:///app/tmp/host.exp.Exponent-Inbox';
   const CHOSEN = 'file:///app/Library/Caches/vita-chosen/';

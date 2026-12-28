@@ -30,11 +30,18 @@
  * - **If the index could not be written, trying again can report success
  *   without writing it.** So after any failure the index is written on purpose
  *   before a save counts (`flushIndex`).
+ * - **A long value that could not be written is kept in memory all the same**,
+ *   and returned as if it had been. So nothing read after a failed write says
+ *   what is stored. The value from before is put back instead (`putBack`). Until iOS
+ *   has accepted that, the key is *doubted*: it reads as it was before, and
+ *   neither it nor a backup may be written. That memory outlives a restart of
+ *   the JavaScript alone, so what is doubted is remembered outside, and is
+ *   settled only by a write that succeeds, never by starting again.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isRecord } from './guards';
-import { guardWrite, setStorageAtRisk } from './writeGate';
+import { RefusedError, guardWrite, setStorageAtRisk } from './writeGate';
 
 /** Something is stored under `key`, but not in a form VITA can read. Never carries the contents. */
 export class UnreadableDataError extends Error {
@@ -52,6 +59,9 @@ export class RecordConflictError extends Error {
   }
 }
 
+/** A write failed, and so did putting back what was there. Which of the two is stored cannot be told. */
+export class UnsettledError extends Error {}
+
 /* ── values that were there and could not be read ─────────────────────── */
 
 /** By key: whether a later launch might still read it, so nothing may be written before that. */
@@ -65,6 +75,8 @@ let clock = 0;
 type Watch = {
   /** Stores which keys are lost, outside this storage. Resolves whether that worked. */
   lost(keys: readonly string[]): Promise<boolean>;
+  /** Stores exactly which keys are doubted, outside this storage. Resolves whether that worked. */
+  doubted(keys: readonly string[]): Promise<boolean>;
   /** A value was stored. */
   stored(): void;
 };
@@ -98,11 +110,13 @@ export function lockLost(keys: readonly string[]) {
 }
 /** Once these were deleted or replaced on purpose, so that nothing of them is missing. */
 export function forgetLost(which: (key: string) => boolean = () => true) {
-  for (const key of [...lost.keys(), ...failed]) {
+  for (const key of [...lost.keys(), ...failed, ...doubted.keys()]) {
     if (!which(key)) continue;
     lost.delete(key);
     failed.delete(key);
+    doubted.delete(key);
   }
+  toldDoubted = null;
   updateRisk();
 }
 
@@ -136,7 +150,11 @@ async function read(keys: readonly string[]): Promise<Map<string, string | null>
     throw dropped.length > 0 ? new UnreadableDataError(dropped[0]) : error;
   }
   const values = new Map<string, string | null>(pairs);
-  const gone = keys.filter((key) => typeof values.get(key) !== 'string' && wasListed.includes(key) && kept(key));
+  // iOS may answer with what it failed to store.
+  for (const key of keys) if (doubted.has(key)) values.set(key, doubted.get(key)!);
+  const gone = keys.filter(
+    (key) => typeof values.get(key) !== 'string' && !doubted.has(key) && wasListed.includes(key) && kept(key),
+  );
   noteLost(gone);
   let missing: string | undefined;
   for (const key of keys) {
@@ -170,7 +188,8 @@ let settledFailures = 0;
 export function forgetFailures() {
   settledFailures = failures;
 }
-async function saved(write: () => Promise<unknown>): Promise<void> {
+/** Runs one write, and resolves only once the index has it too. */
+async function written(write: () => Promise<unknown>): Promise<void> {
   try {
     await write();
     const seen = failures;
@@ -190,6 +209,109 @@ async function remove(key: string): Promise<void> {
   } finally {
     removed.set(key, (clock += 1));
   }
+}
+const store = (key: string, text: string | null) => (text === null ? remove(key) : AsyncStorage.setItem(key, text));
+
+/** By key: what was stored before a write that failed, `null` for nothing, until that is known to be stored again. */
+const doubted = new Map<string, string | null>();
+const puttingBack = new Map<string, Promise<void>>();
+/** Stores what was there before a failed write. Rejects while iOS will not take it. */
+function putBack(key: string): Promise<void> {
+  const under = puttingBack.get(key);
+  if (under) return under;
+  if (!doubted.has(key)) return Promise.resolve();
+  const before = doubted.get(key)!;
+  const run = written(() => store(key, before))
+    .then(() => void doubted.delete(key))
+    .finally(() => puttingBack.delete(key));
+  puttingBack.set(key, run);
+  return run;
+}
+/** What was stored about them last, `null` when that is not known. */
+let toldDoubted: string | null = '';
+async function tellDoubted() {
+  const keys = [...doubted.keys()].sort();
+  if (keys.join('\n') === toldDoubted) return;
+  toldDoubted = null;
+  if (await watch?.doubted(keys)) toldDoubted = keys.join('\n');
+}
+
+const DOUBTED =
+  "An earlier change couldn't be saved, and VITA can't tell what iOS stored. To protect these records it changes nothing here until it can. Make sure this iPhone has free space, then close VITA completely and open it again. Nothing was changed.";
+
+/** Longer than this, iOS keeps a value in a file of its own. */
+const INLINE = 1024;
+const hasFile = (text: string | null) => text !== null && text.length > INLINE;
+/**
+ * `store`, for a value that has a file and no longer needs one. iOS does not
+ * say when it could not delete that file, and once the key is gone nothing
+ * could name it. So what it holds is replaced first, which iOS does report: by
+ * the new value with spaces after it, which is the same JSON and stays in the
+ * file, or by an empty list. A note about an unfinished change is only removed:
+ * closing between the two would leave a damaged note.
+ */
+async function storeOverFile(key: string, before: string, text: string | null): Promise<void> {
+  if (text === null && !before.startsWith('[')) return remove(key);
+  await AsyncStorage.setItem(key, (text ?? '[]').padEnd(INLINE + 1));
+  if (text === null) await remove(key);
+}
+
+/**
+ * Changes one value. Where a file is involved it holds `text` afterwards, or
+ * what it held before, or it is doubted. A short one is only in the index: what
+ * iOS answers is what the next index it writes will hold, so that is enough.
+ */
+async function replace(key: string, text: string | null): Promise<void> {
+  if (doubted.has(key)) {
+    const settled = await putBack(key).then(
+      () => true,
+      () => false,
+    );
+    if (!settled) throw new RefusedError(DOUBTED);
+    await tellDoubted();
+  }
+  const before = await readText(key);
+  try {
+    await written(() => (before !== null && hasFile(before) && !hasFile(text) ? storeOverFile(key, before, text) : store(key, text)));
+  } catch (error) {
+    if (!hasFile(text) && !hasFile(before)) throw error;
+    doubted.set(key, before);
+    const undone = await putBack(key).then(
+      () => true,
+      () => false,
+    );
+    if (undone) throw error;
+    await tellDoubted();
+    throw new UnsettledError('A write failed, and what is stored is not known.');
+  }
+}
+
+/**
+ * At launch: values an earlier one left in doubt. Whatever is read now may come
+ * from iOS's memory, so it counts only once it is written. Resolves those that
+ * could not be, which stay doubted.
+ */
+export async function resumeDoubted(keys: readonly string[]): Promise<string[]> {
+  for (const key of keys) {
+    const text = await readText(key).catch((error: unknown) => {
+      if (error instanceof UnreadableDataError) return undefined; // Lost, which is remembered by itself.
+      throw error;
+    });
+    if (text === undefined) continue;
+    doubted.set(key, text);
+    await putBack(key).catch(() => undefined);
+  }
+  return [...doubted.keys()].sort();
+}
+
+/**
+ * Makes sure that what iOS answers is what it has stored, for a copy of
+ * everything. Only while nothing else can write. Rejects if it cannot.
+ */
+export async function settleStorage(): Promise<void> {
+  for (const key of [...doubted.keys()]) await putBack(key);
+  await tellDoubted();
+  if (failures !== settledFailures) await written(async () => undefined);
 }
 
 /** `undefined` only for a key that was never written. Throws if the value is not readable. */
@@ -223,13 +345,13 @@ export async function readPreference(key: string): Promise<unknown> {
 /** Refused while a restore runs or is unresolved (see `writeGate.ts`). */
 export function writeJson(key: string, value: unknown): Promise<void> {
   return guardWrite(async () => {
-    await saved(() => AsyncStorage.setItem(key, JSON.stringify(value)));
+    await replace(key, JSON.stringify(value));
     watch?.stored();
   });
 }
 
 export function removeKey(key: string): Promise<void> {
-  return guardWrite(() => saved(() => remove(key)));
+  return guardWrite(() => replace(key, null));
 }
 
 /** A stored value exactly as it is, readable or not. `null` when there is none. */
@@ -241,17 +363,16 @@ export async function readText(key: string): Promise<string | null> {
 export function setAside(key: string, under: string): Promise<void> {
   return guardWrite(async () => {
     const text = await readText(key);
-    await saved(async () => {
-      if (text !== null) await AsyncStorage.setItem(under, text);
-      await remove(key);
-    });
+    if (text !== null) await replace(under, text);
+    await replace(key, null);
   });
 }
 
 /** Every key there is, those that can no longer be read included. */
 export async function allKeys(): Promise<readonly string[]> {
   const keys = await AsyncStorage.getAllKeys();
-  return lost.size === 0 ? keys : [...new Set([...keys, ...lost.keys()])];
+  const kept = [...doubted].filter(([, before]) => before !== null).map(([key]) => key);
+  return lost.size + kept.length === 0 ? keys : [...new Set([...keys, ...lost.keys(), ...kept])];
 }
 
 /** How one stored list is read. */

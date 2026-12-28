@@ -4,7 +4,8 @@
  * writes that fail, or land and report failure, at any step.
  *
  * After every action:
- *  1. whatever its screen was not showing, exactly as stored, is untouched;
+ *  1. whatever its screen was not showing, exactly as stored, is untouched,
+ *     except that what was said to be uncertain may turn out not to be saved;
  *  2. "Nothing was changed" is true;
  *  3. a routine's day never gains a second dose from answering it;
  *  4. no dose gains a second copy, except from its own move when that move
@@ -22,6 +23,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { shiftLogDate, todayLogDate } from '../../daily';
 import { failureMessage, forgetSession, openSession } from '../../daily/safeList';
+import { forgetLost } from '../../daily/storage';
 import { asyncStoragePeptideRepository as repository } from '../data/asyncStorageRepository';
 import type { RoutineDayStatus } from '../model/routine';
 import { createPeptideSetup } from '../model/setups';
@@ -90,7 +92,9 @@ let putRight = 0;
 async function play(seed: number, options: Options) {
   // The mock remembers every call it was given.
   for (const method of ['getItem', 'setItem', 'removeItem', 'getAllKeys', 'clear'] as const) (AsyncStorage[method] as jest.Mock).mockClear();
+  // Another phone: nothing is remembered of the one before.
   await AsyncStorage.clear();
+  forgetLost();
   forgetSession();
   const pick = randomFrom(seed);
   const setups = [0, 1].map(() => createPeptideSetup('catalog:semaglutide', { schedule: { kind: 'daily' } }, new Date(), 'active'));
@@ -102,6 +106,8 @@ async function play(seed: number, options: Options) {
   const screens: History[] = [await open(), await open()];
   const cleared: ClearedDay[] = [];
   const deleted: PeptideLogEntry[] = [];
+  /** What reached storage in a change that was said to be uncertain. No screen shows it. */
+  const uncertain = new Set<string>();
   const trail: string[] = [];
 
   for (let step = 0; step < 14; step += 1) {
@@ -193,11 +199,15 @@ async function play(seed: number, options: Options) {
 
     const kept = (record: object, list: object[]) => list.some((other) => textOf(other) === textOf(record));
     const copies = (id: string, { logs }: Snapshot) => logs.filter((log) => log.id === id).length;
+    if (refusal?.includes("can't tell")) {
+      for (const log of after.logs) if (!kept(log, before.logs)) uncertain.add(textOf(log));
+    }
     const changing = shown && (name === 'move' || name === 'edit') ? shown.id : null;
     for (const log of before.logs) {
       // Two copies are an unfinished move. Either screen may finish it, but nothing else may touch them.
       const halfMoved = copies(log.id, before) > 1 && log.id === changing;
-      if (!halfMoved && !kept(log, view.logs) && !kept(log, after.logs)) throw new Error(`Changed an unseen dose.\n${story()}`);
+      const takenBack = uncertain.has(textOf(log)) && copies(log.id, after) === 0;
+      if (!halfMoved && !takenBack && !kept(log, view.logs) && !kept(log, after.logs)) throw new Error(`Changed an unseen dose.\n${story()}`);
     }
     for (const { id } of after.logs) {
       if (copies(id, after) < 2 || copies(id, after) <= copies(id, before)) continue;

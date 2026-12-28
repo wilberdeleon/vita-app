@@ -26,6 +26,8 @@ export type NativeStorage = {
   };
   /** The app closes and opens again: what was only in memory is gone. */
   restart(): void;
+  /** Only the JavaScript starts again: values kept in memory outlive that, as `invalidate` leaves them. */
+  reload(): void;
   /** What the index on disk lists. */
   indexed(): string[];
   uninstall(): void;
@@ -44,6 +46,9 @@ export function installNativeStorage(): NativeStorage {
     restart() {
       index = null;
       cache.clear();
+    },
+    reload() {
+      index = null;
     },
     indexed: () => Object.keys(JSON.parse(native.disk.index ?? '{}') as Index),
     uninstall: () => names.forEach((name, i) => mock[name].mockImplementation(before[i])),

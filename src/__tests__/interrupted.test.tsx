@@ -72,7 +72,7 @@ type Row = Record<string, unknown> & { id: string };
 type State = { rows: Record<string, Row[]>; files: string[]; notes: string[] };
 
 async function state(): Promise<State> {
-  const keys = [...(await AsyncStorage.getAllKeys())].sort();
+  const keys = [...(await AsyncStorage.getAllKeys())].filter((key) => key !== 'vita:installed').sort();
   const rows: State['rows'] = {};
   for (const key of keys.filter((name) => !name.startsWith(NOTES))) {
     rows[key] = (JSON.parse((await AsyncStorage.getItem(key))!) as Row[]).sort((a, b) => a.id.localeCompare(b.id));

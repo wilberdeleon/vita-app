@@ -75,10 +75,10 @@ const add = async (entry: WaterEntry) => {
 };
 
 const trees: ReactTestRenderer[] = [];
-/** iOS starts the app: nothing that was only in memory is left. */
-async function open() {
+/** iOS starts the app: nothing that was only in memory is left. Or, with `reload`, only the JavaScript starts again. */
+async function open(how: 'restart' | 'reload' = 'restart') {
   for (const tree of trees.splice(0)) await act(async () => tree.unmount());
-  native.restart();
+  native[how]();
   forgetSession();
   resetRestoreState();
   mockApp = null;
@@ -110,6 +110,9 @@ beforeEach(async () => {
   files.otherCopies = 'none';
 });
 afterEach(async () => {
+  for (const name of Object.keys(files) as (keyof MemoryFiles)[]) {
+    if (typeof files[name] === 'function' && name !== 'fail') files.fail(name as never, Infinity, 0);
+  }
   native.uninstall();
   alert.mockRestore();
   for (const tree of trees.splice(0)) await act(async () => tree.unmount());
@@ -420,5 +423,392 @@ describe('deleting everything', () => {
     expect(await erase()).toBe('deleted');
     expect(native.indexed()).toEqual(['someone-else']);
     expect(native.disk.files.get('someone-else')).toBe('x'.repeat(2000));
+  });
+});
+
+const remove = async (id: string) => {
+  let done = false;
+  await act(async () => void (done = await app()!.water.removeEntry(id)));
+  await settle();
+  return done;
+};
+const titles = () => alert.mock.calls.map(([title]) => title);
+const works = (name: Parameters<MemoryFiles['fail']>[0]) => files.fail(name, Infinity, 0);
+/** What the files on disk still say, blanks aside. */
+const leftOnDisk = () => [...native.disk.files.values()].join('').trim();
+const erase = async () => {
+  let outcome!: string;
+  await act(async () => void (outcome = await deleteEverything(files)));
+  await act(async () => reloadEverything());
+  await settle();
+  return outcome;
+};
+
+describe('the evidence of what could not be read cannot be read itself', () => {
+  it('VITA does not open: a list that was locked would look as if it had never been written', async () => {
+    await used();
+    native.faults.readFile = (key) => key === water(TODAY);
+    await open();
+    await open();
+    // Another list is saved, so the index is written again without the one that could not be read.
+    expect(await add(drink('other', PAST))).toBe(true);
+    expect(native.indexed()).not.toContain(water(TODAY));
+    const original = native.disk.files.get(water(TODAY));
+    native.faults.readFile = () => false;
+
+    files.fail('readInstalled');
+    const tree = await open();
+    if (app()) await add(drink('over'));
+    expect(native.disk.files.get(water(TODAY))).toBe(original);
+    expect(app()).toBeNull();
+    expect(words(tree)).toContain('couldn’t open its storage');
+    await press(tree, 'Try Again');
+    expect(app()).toBeNull();
+
+    works('readInstalled');
+    await press(tree, 'Try Again');
+    expect(app()!.water.loadFailed).toBe(true);
+    expect(await add(drink('over'))).toBe(false);
+    expect(native.disk.files.get(water(TODAY))).toBe(original);
+    expect(idsOn(PAST)).toEqual(['small', 'other']);
+  });
+
+  it('once, at any later launch: the list is still locked at the one after', async () => {
+    await used();
+    native.faults.readFile = (key) => key === water(TODAY);
+    await open();
+    await open();
+    await add(drink('other', PAST));
+    native.faults.readFile = () => false;
+    const evidence = files.installed;
+    for (let i = 0; i < 2; i += 1) {
+      files.fail('readInstalled');
+      await open();
+      expect(app()).toBeNull();
+      works('readInstalled');
+      expect(files.installed).toBe(evidence);
+      await open();
+      expect(app()!.water.loadFailed).toBe(true);
+    }
+  });
+});
+
+describe('deleting everything, where something could be left unseen', () => {
+  it('reaches the file of a list that an earlier version made short', async () => {
+    await used();
+    // iOS does not say that it could not remove the file.
+    native.faults.removeFile = () => true;
+    await AsyncStorage.setItem(water(TODAY), JSON.stringify([drink('w0')]));
+    expect(JSON.parse(native.disk.index!)[water(TODAY)]).toContain('w0');
+    expect(native.disk.files.get(water(TODAY))).toContain('w8');
+    expect(await erase()).toBe('deleted');
+    expect(leftOnDisk()).toBe('');
+  });
+
+  it.each([
+    ['short', 2],
+    ['empty', 0],
+  ])('a list that becomes %s leaves nothing behind in its file, as VITA could not name it later', async (_how, left) => {
+    await used();
+    native.faults.removeFile = () => true;
+    for (let i = 11; i >= left; i -= 1) await remove(`w${i}`);
+    expect(app()!.water.entries).toHaveLength(left);
+    expect(native.disk.files.get(water(TODAY))).not.toContain('w8');
+    await open();
+    expect(app()!.water.entries).toHaveLength(left);
+    for (let i = left - 1; i >= 0; i -= 1) await remove(`w${i}`);
+    expect(leftOnDisk()).not.toMatch(/w\d/);
+    expect(await erase()).toBe('deleted');
+  });
+
+  /** Asked for, and stopped before any value was reached. */
+  const stopped = async () => {
+    await used();
+    native.faults.writeFile = () => true;
+    expect(await erase()).toBe('unresolved');
+    native.faults.writeFile = () => false;
+    alert.mockClear();
+  };
+
+  it('says it is not sure if the index is lost before it is finished', async () => {
+    await stopped();
+    native.disk.index = null;
+    await open();
+    expect(leftOnDisk()).not.toBe('');
+    expect(titles()).toEqual(['VITA can’t confirm that everything is gone']);
+    // And does not forget that.
+    await open();
+    await add(drink('new'));
+    expect(await erase()).toBe('values-unknown');
+  });
+
+  it.each(['removeInstalled', 'publishInstalled', 'removeDeletion', 'readDeletion', 'otherBackupCopies', 'ownedLeft'] as const)(
+    'nor does it forget that when %s fails on the way',
+    async (step) => {
+      await stopped();
+      native.disk.index = '{';
+      files.fail(step, 1, 2);
+      for (let i = 0; i < 4 && titles().length === 0; i += 1) await open();
+      expect(titles()).toEqual(['VITA can’t confirm that everything is gone']);
+    },
+  );
+
+  it('is sure when the index was there all along, wherever it was interrupted', async () => {
+    for (const step of ['clearOwned', 'removeInstalled', 'removeDeletion', 'ownedLeft'] as const) {
+      await used();
+      files.fail(step, 1, 1);
+      await erase();
+      works(step);
+      if (deletionState() !== null) {
+        alert.mockClear();
+        await open();
+        expect([step, ...titles()]).toEqual([step, 'Everything was deleted']);
+      }
+      expect(leftOnDisk()).toBe('');
+      expect(native.indexed()).toEqual([]);
+      expect(files.installed).toBeNull();
+    }
+  });
+
+  /** A restore that could be neither finished nor undone. */
+  const stuck = async () => {
+    await used();
+    const checked = await checkBackup(files, (await createBackup(files, '1.0.0')).uri);
+    native.faults.writeIndex = true;
+    let outcome!: string;
+    await act(async () => void (outcome = await restoreBackup(files, checked)));
+    expect(outcome).toBe('unresolved');
+    native.faults.writeIndex = false;
+  };
+
+  it('from the screen of an unfinished restore, it says so too', async () => {
+    await stuck();
+    files.journal = files.journal!.slice(0, -20);
+    native.disk.index = null;
+    const tree = await open();
+    expect(words(tree)).toContain('A restore isn’t finished');
+    await press(tree, 'Delete Everything');
+    await answer('Delete Everything');
+    expect(titles()[titles().length - 1]).toBe('VITA can’t confirm that everything is gone');
+    expect(app()).not.toBeNull();
+  });
+
+  it('a restore undone after the index was lost brings the records back, and the loss is remembered', async () => {
+    await stuck();
+    native.disk.index = null;
+    await open();
+    expect(files.journal).toBeNull();
+    expect(app()!.water.entries).toHaveLength(12);
+    expect(await erase()).toBe('values-unknown');
+  });
+
+  it('never touches what another part of the phone stored, short or long', async () => {
+    await used();
+    await AsyncStorage.setItem('someone-short', 'x');
+    await AsyncStorage.setItem('someone-else', 'x'.repeat(2000));
+    expect(await erase()).toBe('deleted');
+    expect(native.indexed().sort()).toEqual(['someone-else', 'someone-short']);
+    expect(native.disk.files.get('someone-else')).toBe('x'.repeat(2000));
+  });
+});
+
+describe('a long list could not be written, and iOS answers with what was not stored', () => {
+  const broken = async () => {
+    await used();
+    native.faults.writeFile = (key) => key === water(TODAY);
+  };
+  const ALL = many().map(({ id }) => id);
+
+  it('a deletion that failed is not made real by adding something else', async () => {
+    await broken();
+    expect(await remove('w0')).toBe(false);
+    expect(idsOn()).toEqual(ALL);
+    native.faults.writeFile = () => false;
+    expect(await add(drink('new'))).toBe(true);
+    expect(idsOn()).toEqual([...ALL, 'new']);
+    await open();
+    expect(app()!.water.entries.map(({ id }) => id)).toEqual([...ALL, 'new']);
+  });
+
+  it('an entry that could not be added is not there twice after it is added again', async () => {
+    await broken();
+    expect(await add(drink('first try'))).toBe(false);
+    native.faults.writeFile = () => false;
+    expect(await add(drink('second try'))).toBe(true);
+    expect(idsOn()).toEqual([...ALL, 'second try']);
+  });
+
+  it('a backup is not made without a record that is still stored', async () => {
+    await broken();
+    await remove('w0');
+    await expect(createBackup(files, '1.0.0')).rejects.toBeInstanceOf(BackupNotMadeError);
+    native.faults.writeFile = () => false;
+    const { uri } = await createBackup(files, '1.0.0');
+    expect(idsOn()).toEqual(ALL);
+    const { values } = await checkBackup(files, uri);
+    expect(values.get(water(TODAY))).toBe(native.disk.files.get(water(TODAY)));
+  });
+
+  it('while it cannot tell, it says so, shows what was there before, and refuses only that list', async () => {
+    await broken();
+    await remove('w0');
+    expect(app()!.water.lastFailure()).toMatch(/can't tell whether that was saved/);
+    expect(app()!.water.entries).toHaveLength(12);
+    await act(async () => app()!.water.reload());
+    await settle();
+    expect(app()!.water.entries).toHaveLength(12);
+    expect(await add(drink('new'))).toBe(false);
+    expect(app()!.water.lastFailure()).toMatch(/close VITA completely/);
+    expect(await add(drink('other', PAST))).toBe(true);
+  });
+
+  it('a restore does not begin until it can tell', async () => {
+    await used();
+    const checked = await checkBackup(files, (await createBackup(files, '1.0.0')).uri);
+    native.faults.writeFile = (key) => key === water(TODAY);
+    await remove('w0');
+    let outcome!: string;
+    await act(async () => void (outcome = await restoreBackup(files, checked)));
+    expect(outcome).toBe('unchanged');
+    expect(files.journal).toBeNull();
+    expect(idsOn()).toEqual(ALL);
+  });
+
+  it.each(['restart', 'reload'] as const)('after a %s that list is still doubted until iOS has written it', async (how) => {
+    await broken();
+    await remove('w0');
+    await open(how);
+    expect(app()!.water.entries).toHaveLength(12);
+    await expect(createBackup(files, '1.0.0')).rejects.toBeInstanceOf(BackupNotMadeError);
+    expect(await add(drink('new'))).toBe(false);
+    expect(idsOn()).toEqual(ALL);
+    native.faults.writeFile = () => false;
+    await open(how);
+    expect(await add(drink('new'))).toBe(true);
+    expect(idsOn()).toEqual([...ALL, 'new']);
+    expect(files.installed).not.toContain(water(TODAY));
+  });
+
+  it('a list that becomes short needs no index: what was said to be saved is what is stored', async () => {
+    await used();
+    let left = many();
+    while (JSON.stringify(left.slice(1)).length > 1024) {
+      expect(await remove(left[0].id)).toBe(true);
+      left = left.slice(1);
+    }
+    native.faults.writeIndex = true;
+    expect(await remove(left[0].id)).toBe(true);
+    native.faults.writeIndex = false;
+    // The app closes there.
+    await open();
+    expect(app()!.water.loadFailed).toBe(false);
+    expect(app()!.water.entries.map(({ id }) => id)).toEqual(left.slice(1).map(({ id }) => id));
+  });
+
+  it('after a failed index, a backup holds what is stored by then', async () => {
+    await used();
+    native.faults.writeIndex = true;
+    await act(async () => void (await app()!.water.removeEntry('w0')));
+    await add(drink('other', PAST));
+    await expect(createBackup(files, '1.0.0')).rejects.toBeInstanceOf(BackupNotMadeError);
+    native.faults.writeIndex = false;
+    const { values } = await checkBackup(files, (await createBackup(files, '1.0.0')).uri);
+    const index = JSON.parse(native.disk.index!) as Record<string, string | null>;
+    for (const [key, text] of values) expect(index[key] ?? native.disk.files.get(key)).toBe(text);
+    expect(Object.keys(index).filter((key) => key.startsWith('vita:v1:')).sort()).toEqual([...values.keys()]);
+  });
+});
+
+describe('restoring onto a new phone', () => {
+  /** An empty phone, with a backup of twelve drinks today and one yesterday. */
+  const newPhone = async () => {
+    await used();
+    const saved = files.backups.get((await createBackup(files, '1.0.0')).uri)!;
+    native.disk.index = null;
+    native.disk.files.clear();
+    files.installed = null;
+    await open();
+    expect(app()!.water.entries).toEqual([]);
+    files.backups.set('memory://saved', saved);
+    return checkBackup(files, 'memory://saved');
+  };
+  const restore = async (checked: Awaited<ReturnType<typeof newPhone>>) => {
+    let outcome!: string;
+    await act(async () => void (outcome = await restoreBackup(files, checked)));
+    return outcome;
+  };
+  const losesIndex = async () => {
+    native.disk.index = null;
+    const tree = await open();
+    expect(app()).toBeNull();
+    expect(words(tree)).toContain('can’t find your records');
+  };
+
+  it('leaves the evidence at once: an index lost before anything else happens is noticed', async () => {
+    expect(await restore(await newPhone())).toBe('restored');
+    await losesIndex();
+  });
+
+  it('nor is it called restored without it', async () => {
+    const checked = await newPhone();
+    files.fail('publishInstalled');
+    expect(await restore(checked)).toBe('unchanged');
+    works('publishInstalled');
+    await open();
+    expect(app()!.water.entries).toEqual([]);
+  });
+
+  it('a restore finished at the next launch leaves it too', async () => {
+    const checked = await newPhone();
+    files.fail('removeJournal');
+    expect(await restore(checked)).toBe('unresolved');
+    works('removeJournal');
+    // As one left by a version that kept no evidence.
+    files.installed = null;
+    files.fail('publishInstalled');
+    await open();
+    expect(app()).toBeNull();
+    expect(files.journal).not.toBeNull();
+    works('publishInstalled');
+    await open();
+    expect(app()!.water.entries).toHaveLength(12);
+    await losesIndex();
+  });
+
+  it('a finished restore whose records are lost before it is closed is not announced as restored', async () => {
+    const checked = await newPhone();
+    files.fail('removeJournal');
+    expect(await restore(checked)).toBe('unresolved');
+    works('removeJournal');
+    alert.mockClear();
+    await losesIndex();
+    expect(titles()).toEqual([]);
+  });
+
+  it('one that was put back on an empty phone leaves an app that opens, and can be deleted for certain', async () => {
+    const checked = await newPhone();
+    files.fail('writeMarker');
+    expect(await restore(checked)).toBe('unchanged');
+    works('writeMarker');
+    await open();
+    expect(app()!.water.entries).toEqual([]);
+    expect(await erase()).toBe('deleted');
+  });
+
+  it('files it wrote before iOS closed the app, which no index names, are deleted too', async () => {
+    const checked = await newPhone();
+    const old = native.disk.index;
+    files.fail('writeMarker');
+    files.fail('removeJournal');
+    await restore(checked);
+    // Closed after the files were written, before the index was.
+    native.disk.index = old;
+    native.disk.files.set(water(TODAY), JSON.stringify(many()));
+    works('writeMarker');
+    works('removeJournal');
+    await open();
+    expect(app()!.water.entries).toEqual([]);
+    await erase();
+    expect(leftOnDisk()).toBe('');
   });
 });
