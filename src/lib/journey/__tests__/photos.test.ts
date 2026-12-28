@@ -60,7 +60,7 @@ import {
 import { asyncStoragePhotoRepository, parsePhoto } from '../photos/repository';
 
 const NOW = new Date(2026, 9, 28, 9, 30);
-const JOURNEY = { startDate: '2026-10-20' };
+const JOURNEY = { startDate: '2026-10-20', createdAt: new Date(2026, 9, 20, 9).toISOString() };
 
 function photo(id: string, journeyId: string, takenAt: string): ProgressPhoto {
   return { id, journeyId, file: `${journeyId}/${id}.jpg`, takenAt, createdAt: takenAt };

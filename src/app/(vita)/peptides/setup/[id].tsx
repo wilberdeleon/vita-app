@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import {
   MissingRecord,
@@ -37,7 +37,7 @@ export default function EditPeptideSetup() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const setupId = decodeURIComponent(id ?? '');
 
-  const { updateSetup, completeSetup, status, loadFailed, reload } = usePeptideContext();
+  const { updateSetup, completeSetup, lastFailure, status, loadFailed, reload } = usePeptideContext();
   const resolved = useResolvedSetup(setupId);
   const { showToast } = useToast();
   const { surfaces } = useTheme();
@@ -57,6 +57,10 @@ export default function EditPeptideSetup() {
     setIsValid(true);
     setSaving(false);
   }, [setupId]);
+
+  /** The setup this form was filled in from: the first one shown under this id. */
+  const seen = useRef(resolved?.setup);
+  if (seen.current?.id !== setupId) seen.current = resolved?.setup;
 
   if (!resolved) {
     return (
@@ -93,9 +97,9 @@ export default function EditPeptideSetup() {
     if (!isValid || saving) return;
     setSaving(true);
     if (needsSetup) {
-      if (!(await completeSetup(setup.id, value))) {
+      if (!(await completeSetup(setup.id, value, seen.current))) {
         setSaving(false);
-        showToast({ message: "We couldn't save that. Nothing was changed." });
+        showToast({ message: lastFailure() ?? "We couldn't save that. Nothing was changed." });
         return;
       }
       showToast({ message: `${definition.name} is ready` });
@@ -124,9 +128,9 @@ export default function EditPeptideSetup() {
       return;
     }
 
-    if (!(await updateSetup(setup.id, value))) {
+    if (!(await updateSetup(setup.id, value, seen.current))) {
       setSaving(false);
-      showToast({ message: "We couldn't save that. Nothing was changed." });
+      showToast({ message: lastFailure() ?? "We couldn't save that. Nothing was changed." });
       return;
     }
     showToast({ message: `Updated · ${definition.name}` });

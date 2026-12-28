@@ -79,7 +79,7 @@ import { RecordConflictError, asStored, editOf, parseStored, sameRecord, sameSto
 import { createNotes, isAbout, tellPerson, type DamagedNote } from '../../daily/unfinished';
 import { PEPTIDE_HISTORY } from '../data/keys';
 import type { PeptideRepository } from '../data/PeptideRepository';
-import { applyLogChanges, createLogEntry, parseLogEntry, sortLogsNewestFirst } from '../model/logs';
+import { applyLogChanges, createLogEntry, parseLogEntry, sortLogsNewestFirst, whenChanged } from '../model/logs';
 import {
   createRoutineStatus,
   isAnswerUnknown,
@@ -550,7 +550,7 @@ export function createPeptideHistory(repository: PeptideRepository, session: Ses
     /** Changes the dose that was `seen`, which may move it to another day. */
     update: (id: string, draft: PeptideLogDraft, seen: PeptideLogEntry | undefined = shownLog(id)) =>
       run(async () => {
-        const target = toLogDate(new Date(draft.loggedAt));
+        const target = seen ? whenChanged(seen, draft.loggedAt).logDate : toLogDate(new Date(draft.loggedAt));
         const left = halfMoved.get(id) ?? [];
         const places = new Set([...shownDays(id), ...(seen ? [seen.logDate] : []), target, ...left.map((entry) => entry.logDate)]);
         const found: PeptideLogEntry[] = [];

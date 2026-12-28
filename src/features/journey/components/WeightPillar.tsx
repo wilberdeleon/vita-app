@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Button, PressableScale, SectionHeader, SegmentedTabs, useToast, useUndo } from '../../../components/ui';
 import { vitaHaptic } from '../../../lib/haptics';
-import { WEIGHT_UNITS, latestEntry, type WeightEntry, type WeightUnit } from '../../../lib/journey';
+import { WEIGHT_UNITS, latestEntry, type Journey, type WeightEntry, type WeightUnit } from '../../../lib/journey';
 import { spacing, typography } from '../../../theme/tokens';
 import { useTheme } from '../../../theme/ThemeProvider';
 import {
@@ -38,7 +38,7 @@ type Props = {
    */
   historyOnly?: boolean;
   /** The Journey's start day — Log / Edit refuse an earlier date. */
-  journeyStart?: string;
+  journey?: Pick<Journey, 'startDate' | 'createdAt'>;
 };
 
 /**
@@ -54,7 +54,7 @@ type Props = {
  * word that grades a change. One entry shows one entry — no "0.0 lb", no
  * comparison against nothing.
  */
-export function WeightPillar({ data, actions, showFuture = false, historyOnly = false, journeyStart }: Props) {
+export function WeightPillar({ data, actions, showFuture = false, historyOnly = false, journey }: Props) {
   const [sheet, setSheet] = useState<{ open: boolean; entry: WeightEntry | null }>({ open: false, entry: null });
   const { showToast } = useToast();
   const undo = useUndo();
@@ -70,8 +70,8 @@ export function WeightPillar({ data, actions, showFuture = false, historyOnly = 
     return saved ? null : why();
   };
 
-  const update = async (id: string, changes: Parameters<JourneyWeightActions['updateEntry']>[1]) => {
-    const saved = await actions!.updateEntry(id, changes);
+  const update = async (entry: WeightEntry, changes: Parameters<JourneyWeightActions['updateEntry']>[1]) => {
+    const saved = await actions!.updateEntry(entry.id, changes, entry);
     vitaHaptic(saved ? 'confirm' : 'warn');
     return saved ? null : why();
   };
@@ -120,7 +120,7 @@ export function WeightPillar({ data, actions, showFuture = false, historyOnly = 
           onLog={log}
           onUpdate={update}
           onDelete={remove}
-          journeyStart={journeyStart}
+          journey={journey}
         />
       ) : null}
     </>

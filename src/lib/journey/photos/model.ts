@@ -7,9 +7,8 @@
  * storage (see `fileStore.ts`); this record holds only metadata.
  */
 
-import { toLogDate } from '../../daily/dates';
 import { newId } from '../../daily/ids';
-import type { Journey } from '../model/journeys';
+import { isWithinJourneyStart, type Journey } from '../model/journeys';
 
 export type ProgressPhoto = {
   /** Stable for the life of the photo. Also its file name. */
@@ -78,11 +77,11 @@ export const PHOTO_FUTURE_SKEW_MS = 60_000;
  * after its start day. There is no upper Journey bound for an active Journey —
  * it stays active past its planned end until the user finishes it.
  */
-export function isValidPhotoTime(at: Date, journey: Pick<Journey, 'startDate'>, now: Date = new Date()): boolean {
+export function isValidPhotoTime(at: Date, journey: Pick<Journey, 'startDate' | 'createdAt'>, now: Date = new Date()): boolean {
   const time = at.getTime();
   if (!Number.isFinite(time)) return false;
   if (time > now.getTime() + PHOTO_FUTURE_SKEW_MS) return false;
-  return toLogDate(at) >= journey.startDate;
+  return isWithinJourneyStart(at, journey);
 }
 
 /** One Journey's photos, newest first. Never a global gallery. */

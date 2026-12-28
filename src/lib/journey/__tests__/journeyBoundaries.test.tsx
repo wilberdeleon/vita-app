@@ -125,11 +125,11 @@ async function run<T>(fn: () => Promise<T>): Promise<T> {
 
 describe('the weigh-in date rule', () => {
   it('compares local calendar days: the start day from 12:01 AM counts; 11:59 PM the night before does not', () => {
-    expect(isWithinJourneyStart(local(START, 0, 1), START)).toBe(true);
-    expect(isWithinJourneyStart(local(START, 20), START)).toBe(true);
-    expect(isWithinJourneyStart(local(shiftLogDate(START, 1), 7), START)).toBe(true);
-    expect(isWithinJourneyStart(local(shiftLogDate(START, -1), 23, 59), START)).toBe(false);
-    expect(isWithinJourneyStart(new Date('nonsense'), START)).toBe(false);
+    expect(isWithinJourneyStart(local(START, 0, 1), journey())).toBe(true);
+    expect(isWithinJourneyStart(local(START, 20), journey())).toBe(true);
+    expect(isWithinJourneyStart(local(shiftLogDate(START, 1), 7), journey())).toBe(true);
+    expect(isWithinJourneyStart(local(shiftLogDate(START, -1), 23, 59), journey())).toBe(false);
+    expect(isWithinJourneyStart(new Date('nonsense'), journey())).toBe(false);
   });
 });
 
@@ -186,7 +186,7 @@ describe('Journey-owned weigh-ins cannot predate the Journey', () => {
     await run(() => j.startJourney({ name: 'Fresh', plannedEndDate: '2027-01-01', startingWeight: 180, unit: 'lb', now }));
     const [started] = j.journeys;
     expect(started.startDate).toBe(TODAY);
-    expect(isWithinJourneyStart(wr.stored()[0].loggedAt, started.startDate)).toBe(true);
+    expect(isWithinJourneyStart(wr.stored()[0].loggedAt, started)).toBe(true);
   });
 
   it('the Timeline therefore has no supported path to a weigh-in before Journey began', async () => {

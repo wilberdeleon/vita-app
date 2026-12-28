@@ -82,6 +82,8 @@ export default function EditLogEntry() {
   const [quantity, setQuantity] = useState(() => entry?.serving.quantity ?? 1);
   const [meal, setMeal] = useState<MealSlot>(() => entry?.meal ?? 'Breakfast');
   const [saving, setSaving] = useState(false);
+  /** The entry this form was filled in from. */
+  const seen = useRef(entry);
 
   /**
    * Re-seed from the entry whenever a different one is opened.
@@ -94,6 +96,7 @@ export default function EditLogEntry() {
    */
   useEffect(() => {
     if (!entry) return;
+    seen.current = entry;
     setServingIndex(resolved?.selectedIndex ?? 0);
     setQuantity(entry.serving.quantity);
     setMeal(entry.meal);
@@ -162,7 +165,7 @@ export default function EditLogEntry() {
         ...(serving.gramWeight !== undefined ? { gramWeight: serving.gramWeight * quantity } : {}),
       },
       nutrition: preview,
-    });
+    }, seen.current);
     if (!saved) {
       setSaving(false);
       showToast({ message: lastFailure() ?? "We couldn't save that." });

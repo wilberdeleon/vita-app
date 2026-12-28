@@ -1,6 +1,6 @@
 import { Redirect, router } from 'expo-router';
 import { LoadFailure, Screen, ScreenHeader } from '../../../components/ui';
-import { todayLogDate } from '../../../lib/daily';
+import { useToday } from '../../../lib/daily';
 import { useJourneys, useWeight } from '../../../lib/journey';
 import { JourneyHeld } from '../../../features/journey/components/JourneyHeld';
 import { JourneyStartFlow } from '../../../features/journey/components/JourneyStartFlow';
@@ -20,6 +20,7 @@ import { JourneyStartFlow } from '../../../features/journey/components/JourneySt
 export default function StartJourney() {
   const journeys = useJourneys();
   const weight = useWeight();
+  const today = useToday();
 
   if (journeys.status === 'ready' && journeys.active) return <Redirect href="/journey" />;
 
@@ -46,7 +47,7 @@ export default function StartJourney() {
     <Screen keyboardAware>
       <ScreenHeader title="New Journey" close />
       <JourneyStartFlow
-        today={todayLogDate()}
+        today={today}
         preferredUnit={weight.unit}
         onBegin={async ({ name, plannedEndDate, startingWeight, unit }) => {
           const journey = await journeys.startJourney({ name, plannedEndDate, startingWeight, unit });

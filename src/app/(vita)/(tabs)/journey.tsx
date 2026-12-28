@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActionSheetIOS, Alert, Platform } from 'react-native';
 import { LoadFailure, LoadNotice, Screen, ScreenHeader } from '../../../components/ui';
-import { SOME_HELD, todayLogDate } from '../../../lib/daily';
+import { SOME_HELD, useToday } from '../../../lib/daily';
 import { entriesForJourney, useJourneys, usePhotos, useWeight } from '../../../lib/journey';
 import { JourneyView } from '../../../features/journey/components/JourneyView';
 import { ManageJourneySheet } from '../../../features/journey/components/ManageJourneySheet';
@@ -46,7 +46,7 @@ export default function Journey() {
   const photos = usePhotos();
   const [pending, setPending] = useState<Pending>(null);
   const [manage, setManage] = useState<{ open: boolean; mode: 'menu' | 'extend' }>({ open: false, mode: 'menu' });
-  const today = todayLogDate();
+  const today = useToday();
   const active = journeys.active;
   const activeId = active?.id ?? null;
   // Stable between changes, so the Overview Timeline (6.7) is derived once per

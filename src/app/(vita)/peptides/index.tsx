@@ -17,6 +17,7 @@ import { NeedsSetupNotice } from '../../../features/peptides/components/NeedsSet
 import { RoutineList } from '../../../features/peptides/components/RoutineList';
 import { TakenSheet } from '../../../features/peptides/components/TakenSheet';
 import { TodayRoutine } from '../../../features/peptides/components/TodayRoutine';
+import type { LogDate } from '../../../lib/daily';
 import { vitaHaptic } from '../../../lib/haptics';
 import {
   usePeptideContext,
@@ -80,7 +81,7 @@ export default function Peptides() {
   const why = () => lastFailure() ?? "We couldn't save that.";
   const { surfaces } = useTheme();
 
-  const [taking, setTaking] = useState<(TodayRoutineModel & { seen: SeenDay }) | null>(null);
+  const [taking, setTaking] = useState<(TodayRoutineModel & { logDate: LogDate; seen: SeenDay }) | null>(null);
 
   const openRoutine = (item: ResolvedSetup) =>
     router.push(`/peptides/routine/${encodeURIComponent(item.setup.id)}`);
@@ -325,7 +326,7 @@ export default function Peptides() {
                     )?.loggedAt
                   : undefined
               }
-              onTaken={() => setTaking({ ...item, seen: dayAsShown(item.setup.id, today) })}
+              onTaken={() => setTaking({ ...item, logDate: today, seen: dayAsShown(item.setup.id, today) })}
               onSkipped={() => void skip(item)}
               onChange={() => void change(item)}
               onOpen={() => openRoutine(item)}
@@ -356,8 +357,9 @@ export default function Peptides() {
           visible
           name={taking.name}
           setup={taking.setup}
-          logDate={today}
-          isToday
+          // The day it was opened for, even if midnight passes meanwhile.
+          logDate={taking.logDate}
+          isToday={taking.logDate === today}
           history={logsForSetup(taking.setup.id)}
           onCancel={() => setTaking(null)}
           onConfirm={async (draft) => {

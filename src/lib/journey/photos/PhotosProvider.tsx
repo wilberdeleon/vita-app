@@ -315,7 +315,9 @@ export function PhotosProvider({ children, repository = asyncStoragePhotoReposit
       try {
         await commit(async (current) => {
           const photo = stillThere(current, id);
-          if (!isValidPhotoTime(takenAt, await activeJourney(photo.journeyId))) {
+          const journey = await activeJourney(photo.journeyId);
+          // Only a new date can be a wrong one.
+          if (takenAt.toISOString() !== photo.takenAt && !isValidPhotoTime(takenAt, journey)) {
             throw new RefusedError("That date doesn't fit this Journey. Nothing was changed.");
           }
           return current.map((candidate) => (candidate.id === id ? { ...candidate, takenAt: takenAt.toISOString() } : candidate));

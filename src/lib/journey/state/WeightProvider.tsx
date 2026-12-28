@@ -36,7 +36,7 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { isRecord } from '../../daily/guards';
-import { RefusedError, createSafeList, failureMessage } from '../../daily/safeList';
+import { RefusedError, createSafeList, failureMessage, requireUnchanged } from '../../daily/safeList';
 import { useSession } from '../../daily/useSession';
 import { RecordConflictError, sameStored } from '../../daily/storage';
 import { asyncStorageWeightRepository } from '../data/asyncStorageRepository';
@@ -72,8 +72,8 @@ export type WeightContextValue = WeightState & {
   reload: () => Promise<void>;
   /** Always a new record — never replaces a same-day entry. `journeyId` owns it (6.5). */
   addEntry: (weight: number, unit: WeightUnit, loggedAt?: Date, journeyId?: string) => Promise<boolean>;
-  /** `false`, with nothing written, when no entry has this id. */
-  updateEntry: (id: string, changes: WeightEntryChanges) => Promise<boolean>;
+  /** `false`, with nothing written, when no entry has this id, or it is no longer the one that was `seen`. */
+  updateEntry: (id: string, changes: WeightEntryChanges, seen?: WeightEntry) => Promise<boolean>;
   /** `false`, with nothing written, when no entry has this id. */
   removeEntry: (id: string) => Promise<boolean>;
   /**
@@ -134,6 +134,8 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
   const mounted = useRef(true);
   const failure = useRef<string | null>(null);
   const lastFailure = useCallback(() => failure.current, []);
+  /** Deleted here, by id. Putting one back exactly as it was gives it no new date. */
+  const removed = useRef(new Map<string, WeightEntry>());
   const lookup = useRef<JourneyLookup>(NO_JOURNEYS);
   const setJourneyLookup = useCallback((next: JourneyLookup) => {
     lookup.current = next;
@@ -149,12 +151,13 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
   }, [list]);
 
   /** Throws unless `entry` may be written, or taken away, as it stands. */
-  const requireOwner = useCallback(async (entry: WeightEntry) => {
+  const requireOwner = useCallback(async (entry: WeightEntry, newDate: boolean) => {
     if (!entry.journeyId) return;
     const journey = await lookup.current(entry.journeyId);
     if (!journey) throw new RefusedError("VITA can't find the Journey this belongs to. Nothing was changed.");
     if (journey.status !== 'active') throw new RefusedError('That Journey is finished, so its weigh-ins stay as they are.');
-    if (!isWithinJourneyStart(entry.loggedAt, journey.startDate)) {
+    // Only a new date can be a wrong one.
+    if (newDate && !isWithinJourneyStart(entry.loggedAt, journey)) {
       throw new RefusedError('That date is before this Journey began. Nothing was changed.');
     }
   }, []);
@@ -212,7 +215,7 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
       // Built before awaiting, so an invalid weight throws to the caller at once.
       const entry = createWeightEntry({ weight, unit, loggedAt, journeyId });
       return commit(async (current) => {
-        await requireOwner(entry);
+        await requireOwner(entry, true);
         return addWeightEntry(current, entry);
       });
     },
@@ -220,11 +223,13 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
   );
 
   const updateEntry = useCallback(
-    (id: string, changes: WeightEntryChanges) =>
+    (id: string, changes: WeightEntryChanges, seen?: WeightEntry) =>
       commit(async (current) => {
-        await requireOwner(stillThere(current, id));
+        const entry = stillThere(current, id);
         const next = updateWeightEntry(current, id, changes);
-        await requireOwner(stillThere(next, id));
+        const changed = stillThere(next, id);
+        requireUnchanged(entry, seen, changed);
+        await requireOwner(changed, changed.loggedAt !== entry.loggedAt);
         return next;
       }),
     [commit, requireOwner],
@@ -233,7 +238,9 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
   const removeEntry = useCallback(
     (id: string) =>
       commit(async (current) => {
-        await requireOwner(stillThere(current, id));
+        const entry = stillThere(current, id);
+        await requireOwner(entry, false);
+        removed.current.set(id, entry);
         return removeWeightEntry(current, id);
       }),
     [commit, requireOwner],
@@ -243,7 +250,7 @@ export function WeightProvider({ children, repository = asyncStorageWeightReposi
     (entry: WeightEntry) =>
       commit(async (current) => {
         if (current.some((existing) => existing.id === entry.id)) throw new RefusedError('That entry is already there.');
-        await requireOwner(entry);
+        await requireOwner(entry, !sameStored(removed.current.get(entry.id), entry));
         return addWeightEntry(current, entry);
       }),
     [commit, requireOwner],

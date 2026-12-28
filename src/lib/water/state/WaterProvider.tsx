@@ -20,7 +20,7 @@ import {
 } from 'react';
 import { todayLogDate, type LogDate } from '../../daily/dates';
 import { dayKey } from '../../daily/keys';
-import { RefusedError, SOME_HELD, createSafeList, failureMessage, type SafeList } from '../../daily/safeList';
+import { RefusedError, SOME_HELD, createSafeList, failureMessage, requireUnchanged, type SafeList } from '../../daily/safeList';
 import { useSession } from '../../daily/useSession';
 import { useDayRollover } from '../../daily/useDayRollover';
 import { asyncStorageWaterRepository } from '../data/asyncStorageRepository';
@@ -119,7 +119,8 @@ export type WaterContextValue = WaterState & {
    * own `logDate`, whichever day is on screen by then.
    */
   addEntry: (entry: WaterEntry) => Promise<boolean>;
-  updateEntry: (id: string, changes: Partial<Omit<WaterEntry, 'id' | 'logDate'>>) => Promise<boolean>;
+  /** Refused if the entry is no longer the one that was `seen`. */
+  updateEntry: (id: string, changes: Partial<Omit<WaterEntry, 'id' | 'logDate'>>, seen?: WaterEntry) => Promise<boolean>;
   removeEntry: (id: string) => Promise<boolean>;
   /** Re-inserts a removed entry in its original position — powers Undo. */
   restoreEntry: (entry: WaterEntry, index: number) => Promise<boolean>;
@@ -304,10 +305,15 @@ export function WaterProvider({ children, repository = asyncStorageWaterReposito
   );
 
   const updateEntry = useCallback(
-    (id: string, changes: Partial<Omit<WaterEntry, 'id' | 'logDate'>>) =>
+    (id: string, changes: Partial<Omit<WaterEntry, 'id' | 'logDate'>>, seen?: WaterEntry) =>
       changeDay(dayOf(id), (current) => {
         requireEntry(current, id);
-        return current.map((entry) => (entry.id === id ? { ...entry, ...changes } : entry));
+        return current.map((entry) => {
+          if (entry.id !== id) return entry;
+          const next = { ...entry, ...changes };
+          requireUnchanged(entry, seen, next);
+          return next;
+        });
       }),
     [changeDay, dayOf],
   );

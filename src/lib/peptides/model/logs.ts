@@ -8,7 +8,7 @@
  * week.
  */
 
-import { isValidLogDate, newId, toLogDate, type LogDate } from '../../daily';
+import { isValidLogDate, newId, toLogDate, toTimeInput, type LogDate } from '../../daily';
 import { calculateSyringeUnits } from './dose';
 import { parseSiteSnapshot } from './sites';
 import type {
@@ -113,6 +113,20 @@ export function createLogEntry(
  * gaining a conversion months later, from a vial that may not be the one it
  * came from, would be an invention rather than a correction.
  */
+/**
+ * When a corrected dose was taken, and the day it is on.
+ *
+ * A dose belongs to the day it was recorded on, wherever the phone is now. The
+ * form shows that moment in the local time of today, so it says nothing about
+ * the day unless the date shown was changed too; and it holds only minutes, so
+ * the same minute is the same moment.
+ */
+export function whenChanged(entry: PeptideLogEntry, loggedAt: string): Pick<PeptideLogEntry, 'loggedAt' | 'logDate'> {
+  const day = toLogDate(new Date(loggedAt));
+  if (day !== toLogDate(new Date(entry.loggedAt))) return { loggedAt, logDate: day };
+  return { loggedAt: toTimeInput(loggedAt) === toTimeInput(entry.loggedAt) ? entry.loggedAt : loggedAt, logDate: entry.logDate };
+}
+
 export function applyLogChanges(
   entry: PeptideLogEntry,
   draft: PeptideLogDraft,
@@ -122,8 +136,7 @@ export function applyLogChanges(
 
   return {
     ...entry,
-    logDate: toLogDate(new Date(draft.loggedAt)),
-    loggedAt: draft.loggedAt,
+    ...whenChanged(entry, draft.loggedAt),
     amount: {
       authoredAmount: draft.authoredAmount,
       authoredUnit: draft.authoredUnit,

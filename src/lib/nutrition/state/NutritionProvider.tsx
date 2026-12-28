@@ -23,7 +23,7 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { todayLogDate, type LogDate } from '../../daily/dates';
-import { RefusedError, SOME_HELD, createSafeList, failureMessage, type SafeList } from '../../daily/safeList';
+import { RefusedError, SOME_HELD, createSafeList, failureMessage, requireUnchanged, type SafeList } from '../../daily/safeList';
 import { useDayRollover } from '../../daily/useDayRollover';
 import { useSession } from '../../daily/useSession';
 import { asyncStorageNutritionRepository } from '../data/asyncStorageRepository';
@@ -121,7 +121,8 @@ export type NutritionContextValue = NutritionState & {
    * day is on screen by then.
    */
   addEntry: (entry: FoodEntry) => Promise<boolean>;
-  updateEntry: (id: string, changes: Partial<Omit<FoodEntry, 'id' | 'logDate'>>) => Promise<boolean>;
+  /** Refused if the entry is no longer the one that was `seen`. */
+  updateEntry: (id: string, changes: Partial<Omit<FoodEntry, 'id' | 'logDate'>>, seen?: FoodEntry) => Promise<boolean>;
   removeEntry: (id: string) => Promise<boolean>;
   /** Re-inserts a removed entry in its original position — powers Undo. */
   restoreEntry: (entry: FoodEntry, index: number) => Promise<boolean>;
@@ -316,10 +317,15 @@ export function NutritionProvider({ children, repository = asyncStorageNutrition
   );
 
   const updateEntry = useCallback(
-    (id: string, changes: Partial<Omit<FoodEntry, 'id' | 'logDate'>>) =>
+    (id: string, changes: Partial<Omit<FoodEntry, 'id' | 'logDate'>>, seen?: FoodEntry) =>
       changeDay(dayOf(id), (current) => {
         requireEntry(current, id);
-        return current.map((entry) => (entry.id === id ? { ...entry, ...changes } : entry));
+        return current.map((entry) => {
+          if (entry.id !== id) return entry;
+          const next = { ...entry, ...changes };
+          requireUnchanged(entry, seen, next);
+          return next;
+        });
       }),
     [changeDay, dayOf],
   );

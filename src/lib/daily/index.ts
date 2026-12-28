@@ -84,4 +84,4 @@ export {
   type RecordParser,
 } from './dayStore';
 
-export { useDayRollover, type DayRolloverOptions } from './useDayRollover';
+export { useDayRollover, useToday, type DayRolloverOptions } from './useDayRollover';

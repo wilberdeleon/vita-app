@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Image, Keyboard, StyleSheet, Text, View } from 'react-native';
 import { Button, PressableScale, VitaSheet } from '../../../components/ui';
 import { toLogDate, toTimeInput } from '../../../lib/daily';
-import { isValidPhotoTime, type Journey } from '../../../lib/journey';
+import { isValidPhotoTime, isWithinJourneyStart, type Journey } from '../../../lib/journey';
 import { radii, spacing, typography } from '../../../theme/tokens';
 import { useTheme } from '../../../theme/ThemeProvider';
 import { calendarDay, whenLabel } from '../format';
@@ -48,7 +48,7 @@ export function PhotoReviewSheet({ visible, mode, uri, initialTakenAt, journey, 
   }, [visible, initialTakenAt, mode]);
 
   const when = editingWhen ? whenFromFields(date, time) : initialTakenAt;
-  const beforeStart = when !== null && toLogDate(when) < journey.startDate;
+  const beforeStart = when !== null && !isWithinJourneyStart(when, journey);
   const valid = when !== null && isValidPhotoTime(when, journey);
   const error =
     when === null

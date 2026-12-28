@@ -53,6 +53,8 @@ export default function EditWaterEntry() {
     unit: entry?.enteredUnit ?? 'floz',
   });
   const [saving, setSaving] = useState(false);
+  /** The entry this form was filled in from. */
+  const seen = useRef(entry);
 
   /**
    * Re-seed when a different entry is opened.
@@ -65,6 +67,7 @@ export default function EditWaterEntry() {
    */
   useEffect(() => {
     if (!entry) return;
+    seen.current = entry;
     setValue({ amount: entry.enteredAmount, unit: entry.enteredUnit });
     setSaving(false);
   }, [entryId, entry?.id]);
@@ -92,7 +95,7 @@ export default function EditWaterEntry() {
 
     // Amount and unit are recomputed together, so the canonical millilitres
     // can never contradict the label shown beside them.
-    if (!(await updateEntry(entry.id, waterAmountChanges(value.amount, value.unit)))) {
+    if (!(await updateEntry(entry.id, waterAmountChanges(value.amount, value.unit), seen.current))) {
       setSaving(false);
       showToast({ message: lastFailure() ?? "We couldn't save that." });
       return;

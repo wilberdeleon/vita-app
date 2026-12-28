@@ -33,7 +33,7 @@ import {
 import { todayLogDate, useDayRollover, type LogDate } from '../../daily';
 import { newId } from '../../daily/ids';
 import { isRecord } from '../../daily/guards';
-import { RefusedError, SOME_HELD, createSafeList, failureMessage, rememberForSession } from '../../daily/safeList';
+import { RefusedError, SOME_HELD, createSafeList, failureMessage, rememberForSession, requireUnchanged } from '../../daily/safeList';
 import { useSession } from '../../daily/useSession';
 import { asStored, parseStored } from '../../daily/storage';
 import { createNotes, isAbout } from '../../daily/unfinished';
@@ -148,7 +148,8 @@ export type PeptideContextValue = PeptideState & {
   createCustomDefinition: (name: string, category?: string) => Promise<PeptideDefinition | null>;
   /** Creates a setup for a definition. Returns it so callers can navigate to it. */
   addSetup: (definitionId: string, draft?: PeptideSetupDraft) => Promise<PeptideSetup | null>;
-  updateSetup: (id: string, changes: PeptideSetupChanges) => Promise<boolean>;
+  /** Refused if the setup is no longer the one that was `seen`. */
+  updateSetup: (id: string, changes: PeptideSetupChanges, seen?: PeptideSetup) => Promise<boolean>;
   setSetupActive: (id: string, active: boolean) => Promise<boolean>;
 
   /**
@@ -161,7 +162,7 @@ export type PeptideContextValue = PeptideState & {
   /** Creates a `needs-setup` shell, or returns the routine that already exists. */
   addToRoutine: (definitionId: string) => Promise<PeptideSetup | null>;
   /** Saves configuration and makes the routine active in one step. */
-  completeSetup: (id: string, changes: PeptideSetupChanges) => Promise<boolean>;
+  completeSetup: (id: string, changes: PeptideSetupChanges, seen?: PeptideSetup) => Promise<boolean>;
   setRoutineState: (id: string, state: PeptideRoutineState) => Promise<boolean>;
   /** Drops the routine. Logs, sites and day statuses are all left alone. */
   removeRoutine: (id: string) => Promise<boolean>;
@@ -449,10 +450,16 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
   );
 
   const updateSetup = useCallback(
-    (id: string, changes: PeptideSetupChanges) =>
+    (id: string, changes: PeptideSetupChanges, seen?: PeptideSetup) =>
       changeSetups((current) =>
         current.some((setup) => setup.id === id)
-          ? current.map((setup) => (setup.id === id ? applySetupChanges(setup, changes) : setup))
+          ? current.map((setup) => {
+              if (setup.id !== id) return setup;
+              const next = applySetupChanges(setup, changes);
+              // When it was last saved is no difference in itself.
+              requireUnchanged(setup, seen, { ...next, updatedAt: setup.updatedAt });
+              return next;
+            })
           : null,
       ),
     [changeSetups],
@@ -544,8 +551,8 @@ export function PeptideProvider({ children, repository = asyncStoragePeptideRepo
 
   /** Saving Setup is what makes a routine active — there is no separate switch. */
   const completeSetup = useCallback(
-    (id: string, changes: PeptideSetupChanges) =>
-      updateSetup(id, { ...changes, routineState: 'active' }),
+    (id: string, changes: PeptideSetupChanges, seen?: PeptideSetup) =>
+      updateSetup(id, { ...changes, routineState: 'active' }, seen),
     [updateSetup],
   );
 

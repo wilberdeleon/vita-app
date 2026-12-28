@@ -70,11 +70,14 @@ export function journeyExtensions(journey: Pick<Journey, 'extensions'>): readonl
  * A Journey-owned weigh-in must fall **on or after the Journey's start day**,
  * compared as local calendar days (slice 6.7 correction). A Journey is a
  * chapter with a beginning; nothing recorded in it may predate that.
+ *
+ * Anything after the moment it began is in it too, whatever day that is where
+ * the phone is now: after flying west, today can be the day before it began.
  */
-export function isWithinJourneyStart(at: Date | string, startDate: LogDate): boolean {
+export function isWithinJourneyStart(at: Date | string, journey: Pick<Journey, 'startDate' | 'createdAt'>): boolean {
   const date = typeof at === 'string' ? new Date(at) : at;
   if (!Number.isFinite(date.getTime())) return false;
-  return toLogDate(date) >= startDate;
+  return toLogDate(date) >= journey.startDate || date.getTime() >= Date.parse(journey.createdAt);
 }
 
 /** Long enough for "Getting Back to Me — Summer 2027", short enough for one header line. */

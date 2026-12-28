@@ -56,7 +56,7 @@ export type JourneyPillar = 'overview' | 'weight' | 'photos';
  */
 export type JourneyWeightActions = {
   addEntry: (weight: number, unit: WeightUnit, loggedAt?: Date) => Promise<boolean>;
-  updateEntry: (id: string, changes: WeightEntryChanges) => Promise<boolean>;
+  updateEntry: (id: string, changes: WeightEntryChanges, seen?: WeightEntry) => Promise<boolean>;
   removeEntry: (id: string) => Promise<boolean>;
   restoreEntry: (entry: WeightEntry) => Promise<boolean>;
   setUnit: (unit: WeightUnit) => Promise<boolean>;

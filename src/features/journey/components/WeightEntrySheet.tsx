@@ -6,9 +6,11 @@ import {
   WEIGHT_UNITS,
   fromKg,
   isLoggableTime,
+  isWithinJourneyStart,
   parseWeight,
   roundForDisplay,
   toKg,
+  type Journey,
   type WeightEntry,
   type WeightEntryChanges,
   type WeightUnit,
@@ -26,11 +28,11 @@ type Props = {
   onClose: () => void;
   /** Both resolve `null` once stored, or why they were not. */
   onLog: (weight: number, unit: WeightUnit, loggedAt: Date) => Promise<string | null>;
-  onUpdate: (id: string, changes: WeightEntryChanges) => Promise<string | null>;
+  onUpdate: (entry: WeightEntry, changes: WeightEntryChanges) => Promise<string | null>;
   /** Asks for confirmation itself; resolves once the entry is gone. */
   onDelete: (entry: WeightEntry) => void;
-  /** The Journey's start day: a weigh-in in it may not be dated earlier (6.7 correction). */
-  journeyStart?: LogDate;
+  /** The Journey it belongs to: a weigh-in may not be dated before it began (6.7 correction). */
+  journey?: Pick<Journey, 'startDate' | 'createdAt'>;
 };
 
 const UNIT_NAMES: Record<WeightUnit, string> = { lb: 'pounds', kg: 'kilograms' };
@@ -71,7 +73,7 @@ function display(value: number): string {
  * Today / Yesterday / Now — no picker dependency. A time in the future is
  * refused: a weigh-in is something that already happened.
  */
-export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog, onUpdate, onDelete, journeyStart }: Props) {
+export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog, onUpdate, onDelete, journey }: Props) {
   const { surfaces } = useTheme();
   const editing = entry !== null;
 
@@ -110,7 +112,11 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
   const timeInFuture = typeof chosenIso === 'string' && !isLoggableTime(new Date(chosenIso));
 
   const beforeJourney =
-    journeyStart !== undefined && typeof chosenIso === 'string' && toLogDate(new Date(chosenIso)) < journeyStart;
+    journey !== undefined &&
+    typeof chosenIso === 'string' &&
+    // A saved date left as it is was accepted where it was recorded.
+    !(entry && toLogDate(new Date(chosenIso)) === toLogDate(new Date(entry.loggedAt))) &&
+    !isWithinJourneyStart(chosenIso, journey);
 
   const canSave = weight !== null && !timeInvalid && !timeInFuture && !beforeJourney && !saving;
 
@@ -149,7 +155,7 @@ export function WeightEntrySheet({ visible, entry, preferredUnit, onClose, onLog
           changes.loggedAt = new Date(chosenIso);
         }
       }
-      failure = changes.weight || changes.loggedAt ? await onUpdate(entry.id, changes) : null;
+      failure = changes.weight || changes.loggedAt ? await onUpdate(entry, changes) : null;
     }
     if (failure === null) {
       onClose();
