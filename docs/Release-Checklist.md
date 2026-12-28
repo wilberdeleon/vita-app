@@ -28,6 +28,7 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 
 **To verify**
 
+- [ ] Tests only: one Jest worker crashed once (SIGSEGV, in `deviceFiles`) and never again. Note any repeat, with the Node version. Nothing points to the app
 - [ ] Upgrading over existing data keeps it
 - [ ] What survives an iOS backup and restore, with a production build. VITA should say it can't find the records, not open as new
 - [ ] On a production build and a phone without real records: a damaged or missing storage index shows "VITA can't find your records". Expo Go gives no way to do this

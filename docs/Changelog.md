@@ -19,9 +19,10 @@ What changed for the people using VITA, and what developers must know. Newest fi
 - A list that iOS failed to read once could look empty the next time, and the next save could then erase it. It stays marked as unreadable, and VITA saves nothing until it has been opened again.
 - A save tried again after a failure could be reported as saved without being stored.
 - After a save or deletion that failed, VITA could show the wrong version of a long list, and the next change then stored it. A failed deletion could become real, a retried entry could appear twice, and a backup could miss a record. VITA now puts the old version back first, and if it can't, changes nothing in that list and makes no backup until it can.
-- If the file that says records were kept here could not be read, VITA opened as usual. It now asks to try again.
+- The same could happen if VITA's code started again in the middle of such a save. What the list held is now kept in a file until the save is confirmed, and put back when VITA opens if it never was.
+- If the file that says records were kept here could not be read, or was damaged, VITA opened as usual. It now asks to try again, and leaves the file as it is.
 - A phone set up only by restoring a backup had nothing to show that records were kept there, so losing them again looked like a new phone.
-- Delete Everything could miss a long list that iOS failed to delete. It now blanks every list first, and says when it can't confirm that everything is gone, also if iOS loses track of the records in the middle.
+- Delete Everything could miss a long list that iOS failed to delete. It now blanks every list first, and says when it can't confirm that everything is gone, also if iOS loses track of the records in the middle. It also reaches what an earlier restore replaced, and long notes about unfinished changes.
 - VITA stayed on yesterday when left open past midnight or taken to another time zone. A *Taken* sheet opened before midnight could record on the next day.
 - After travel, correcting a dose's amount could move it to another day, and a Journey's first weigh-in could not be corrected or deleted, nor a new one added, if the local date was before the Journey began.
 - An edit screen left open could put back an older amount, serving, weight or schedule. It is now refused, and says the record has changed. Deleting from such a screen is refused too, for weight, water and food.
@@ -61,7 +62,7 @@ What changed for the people using VITA, and what developers must know. Newest fi
 - Code nothing used: the Supabase client and package, the original Journey stages, an old timeline and two components.
 - About 247,000 words of documents, replaced by the short set listed in the README. The originals are at `vita-pre-v1-reset`.
 
-Stored data keeps the same names and shapes. No migration is needed. New: the value `vita:installed` and the file `vita-installed.json`.
+Stored data keeps the same names and shapes. No migration is needed. New: the value `vita:installed`, the file `vita-installed.json`, and `vita-writes/`, empty except during a save.
 
 ## Sprint 6: Journey (October 2026)
 
