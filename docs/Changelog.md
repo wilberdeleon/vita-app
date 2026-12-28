@@ -18,10 +18,14 @@ What changed for the people using VITA, and what developers must know. Newest fi
 
 - A list that iOS failed to read once could look empty the next time, and the next save could then erase it. It stays marked as unreadable, and VITA saves nothing until it has been opened again.
 - A save tried again after a failure could be reported as saved without being stored.
-- Delete Everything could miss a long list that iOS failed to delete. It now blanks those first, and says when it can't confirm that everything is gone.
+- After a save or deletion that failed, VITA could show the wrong version of a long list, and the next change then stored it. A failed deletion could become real, a retried entry could appear twice, and a backup could miss a record. VITA now puts the old version back first, and if it can't, changes nothing in that list and makes no backup until it can.
+- If the file that says records were kept here could not be read, VITA opened as usual. It now asks to try again.
+- A phone set up only by restoring a backup had nothing to show that records were kept there, so losing them again looked like a new phone.
+- Delete Everything could miss a long list that iOS failed to delete. It now blanks every list first, and says when it can't confirm that everything is gone, also if iOS loses track of the records in the middle.
 - VITA stayed on yesterday when left open past midnight or taken to another time zone. A *Taken* sheet opened before midnight could record on the next day.
 - After travel, correcting a dose's amount could move it to another day, and a Journey's first weigh-in could not be corrected or deleted, nor a new one added, if the local date was before the Journey began.
-- An edit screen left open could put back an older amount, serving, weight or schedule. It is now refused, and says the record has changed.
+- An edit screen left open could put back an older amount, serving, weight or schedule. It is now refused, and says the record has changed. Deleting from such a screen is refused too, for weight, water and food.
+- Undo after deleting puts back exactly what was deleted. It used the screen's copy, which could be older and miss details.
 - Temporary copies of progress photos, made by iOS when one is taken or chosen, stayed in VITA's cache. They are now deleted when VITA opens.
 - If the app closed while *Taken* was being saved, the day looked unanswered, and marking it again recorded a second dose. A dose could also be left on two days, a starting weight without its Journey, or a photo without its image.
 - If VITA's note about an unfinished change is damaged or does not match your records, nothing is removed or replaced because of it, and a dose it may be about cannot be recorded a second time.

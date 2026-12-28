@@ -39,7 +39,7 @@ As with any request, these services see the phone's network address. Nothing els
 
 **An image can be left behind.** If saving a photo fails and its copy cannot be deleted, VITA says so and tries again while the app is open. It tries once more the next time it opens, and again at each launch until the copy is gone. It deletes the image only if it can recognize it as that copy; one it cannot, such as a copy cut short, is kept. Copies left by a version from before December 2026 are not found. Deleting everything deletes all of these.
 
-**VITA leaves a small file saying that records were kept here**, so it can tell damaged storage from a new phone. It holds no records, only the names of lists it could not read, which can include a date. It may be in an iPhone backup. Deleting everything deletes it, except as said below.
+**VITA leaves a small file saying that records were kept here**, so it can tell damaged storage from a new phone. It holds no records, only the names of lists it could not read or be sure of, or was about to restore, which can include a date. It may be in an iPhone backup. Deleting everything deletes it, except as said below.
 
 **A change to two records leaves a short note on the phone** until both are saved, so it can be put right if the app closes in between. It holds the records being changed, stays with VITA's other records, and is deleted when the change is complete. One that cannot be read, or does not match the records, is kept and is included in backups.
 
@@ -61,15 +61,15 @@ Settings › Delete Everything. It explains, offers a backup first, and asks. It
 - **VITA says it is done only after looking again** and finding none of it. Until then nothing can be recorded, a screen says it is not finished, and it carries on by itself the next time VITA opens.
 - **What was recorded afterwards is safe.** A press, a confirmation, an Undo or a checked backup from before the deletion counts for nothing after it. Restoring a saved backup then means choosing it again.
 - **Temporary copies of a chosen backup.** iOS makes one, in a folder that Expo Go shares between projects. VITA moves it into its own folder at once, and deletes that with everything else. It deletes nothing in iOS's folder that it was not just handed, because neither the folder nor a file's name shows whose it is. After deleting everything it looks there for VITA backups, and says one of three things: everything was deleted; the records were deleted but a backup copy remains; or the records were deleted but it could not check. The second can happen with a copy left by an earlier version, or if the app closed just as a backup was chosen.
-- **It is not forensic erasure.** VITA asks iOS to delete files. Longer values are first replaced by blanks, because the storage library does not report a file it could not delete; the phone's memory itself may still keep old copies that no app can reach.
-- **When it can't be sure, it says so.** If iOS's storage once lost track of VITA's records, parts of older ones may still be on the phone where VITA can't see them. VITA then says it can't confirm that everything is gone, and keeps one small file that says only that. It does not empty the whole storage folder to be sure, because something else may be stored there.
+- **It is not forensic erasure.** VITA asks iOS to delete files. Every value is first replaced by blanks, because the storage library does not report a file it could not delete; the phone's memory itself may still keep old copies that no app can reach.
+- **When it can't be sure, it says so.** If iOS's storage ever lost track of VITA's records, even while they were being deleted, parts of older ones may still be on the phone where VITA can't see them. VITA then says it can't confirm that everything is gone, and keeps one small file that says only that. It does not empty the whole storage folder to be sure, because something else may be stored there. Two cases it cannot know of, both only if iOS failed to delete a file without saying so: a long list emptied in an earlier version, and a long note about an unfinished change.
 
 ## What VITA is built to do
 
 Tested with invented records and simulated failures, not on a real device.
 
 - It does not write over records or goals it could not read. It cannot detect every kind of damage: see "Known limits" in [Architecture](Architecture.md).
-- It confirms a change only once storage reports it saved, and says so when it cannot tell.
+- It confirms a change only once storage reports it saved, and says so when it cannot tell. Then it shows what was there before, and makes no backup until it is sure what is stored.
 - It calls a photo deleted only when its own copy of the image is gone. The original in the photo library is never touched.
 - It does not present records it could not read as missing or unanswered.
 - No invented health data appears outside development previews. One exception remains: every user is greeted by the placeholder name.
