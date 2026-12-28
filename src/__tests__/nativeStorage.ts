@@ -23,6 +23,8 @@ export type NativeStorage = {
     readFile: (key: string) => boolean;
     writeFile: (key: string) => boolean;
     removeFile: (key: string) => boolean;
+    /** iOS does its part of a change to this key, well or not, and the JavaScript is gone before it hears of it. */
+    unheard: (key: string) => boolean;
   };
   /** The app closes and opens again: what was only in memory is gone. */
   restart(): void;
@@ -42,7 +44,7 @@ export function installNativeStorage(): NativeStorage {
   const never = () => false;
   const native: NativeStorage = {
     disk: { index: null, files: new Map() },
-    faults: { readIndex: false, writeIndex: false, readFile: never, writeFile: never, removeFile: never },
+    faults: { readIndex: false, writeIndex: false, readFile: never, writeFile: never, removeFile: never, unheard: never },
     restart() {
       index = null;
       cache.clear();
@@ -78,6 +80,13 @@ export function installNativeStorage(): NativeStorage {
   }
   const report = (errors: Error[]) => {
     if (errors.length > 0) throw errors[0];
+  };
+
+  /** Answers, unless nobody is there to hear it. */
+  const heard = (keys: string[], errors: Error[]): Promise<null> => {
+    if (keys.some((key) => faults.unheard(key))) return new Promise(() => undefined);
+    report(errors);
+    return Promise.resolve(null);
   };
 
   mock.multiGet.mockImplementation(async (keys: string[]) => {
@@ -123,8 +132,7 @@ export function installNativeStorage(): NativeStorage {
       }
     }
     if (changed) writeIndex(errors);
-    report(errors);
-    return null;
+    return heard(pairs.map(([key]) => key), errors);
   });
   mock.multiRemove.mockImplementation(async (keys: string[]) => {
     const list = setUp();
@@ -138,8 +146,7 @@ export function installNativeStorage(): NativeStorage {
       }
     }
     if (changed) writeIndex(errors);
-    report(errors);
-    return null;
+    return heard(keys, errors);
   });
   mock.getAllKeys.mockImplementation(async () => Object.keys(setUp()));
   mock.clear.mockImplementation(async () => {

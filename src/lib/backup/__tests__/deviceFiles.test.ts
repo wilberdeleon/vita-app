@@ -398,6 +398,59 @@ describe('the file that says records were kept here', () => {
   });
 });
 
+describe('what a value held, until a change to it is confirmed', () => {
+  const FOLDER = 'file:///app/Documents/vita-writes';
+
+  it('is kept whole, found again, and seen to be gone', async () => {
+    expect(await files.keptWrites()).toEqual([]);
+    await files.keepWrite('one', 'held before');
+    await files.keepWrite('two', 'also held');
+    expect((await files.keptWrites()).sort()).toEqual(['one', 'two']);
+    expect(await files.readWrite('one')).toBe('held before');
+    await files.dropWrite('one');
+    expect(await files.keptWrites()).toEqual(['two']);
+    await files.clearOwned('writes');
+    expect(await files.ownedLeft('writes')).toBe(false);
+    expect(await files.keptWrites()).toEqual([]);
+  });
+
+  it('is not taken for kept when VITA closed before it was moved into place', async () => {
+    let moving = false;
+    mockMove.before = () => {
+      moving = true;
+      return new Promise(() => undefined);
+    };
+    void files.keepWrite('one', 'held before');
+    while (!moving) await new Promise((resolve) => setTimeout(resolve, 0));
+    mockMove.before = async () => {};
+    expect(mockDisk.has(`${FOLDER}/one.new`)).toBe(true);
+    expect(await files.keptWrites()).toEqual([]);
+  });
+
+  it('says so when it could not be put in place', async () => {
+    mockMove.before = async () => {
+      throw new Error('move failed');
+    };
+    await expect(files.keepWrite('one', 'held before')).rejects.toThrow();
+    mockMove.before = async () => {};
+    expect(await files.keptWrites()).toEqual([]);
+  });
+
+  it('a first evidence file that was cut short is not taken for damaged evidence', async () => {
+    let moving = false;
+    mockMove.before = () => {
+      moving = true;
+      return new Promise(() => undefined);
+    };
+    void files.publishInstalled('cut short');
+    while (!moving) await new Promise((resolve) => setTimeout(resolve, 0));
+    mockMove.before = async () => {};
+    expect(await files.readInstalled()).toBeNull();
+    await files.publishInstalled('first');
+    expect(await files.readInstalled()).toBe('first');
+  });
+});
+
 describe('copies of a backup that iOS makes', () => {
   const INBOX = 'file:///app/tmp/host.exp.Exponent-Inbox';
   const CHOSEN = 'file:///app/Library/Caches/vita-chosen/';

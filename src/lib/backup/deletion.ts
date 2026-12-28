@@ -54,7 +54,7 @@ import { forgetSession, onceEverythingPaused, openSession, withEverythingPaused,
 import { allKeys, flushIndex, forgetLost } from '../daily/storage';
 import { deletionState, onReopen, setDeletionState, setRestoreUnresolved } from '../daily/writeGate';
 import { OWNED_FOLDERS, type BackupFiles } from './files';
-import { MARK, evidence, forgetInstalled, indexLost, keepEvidence, watchRecords } from './installed';
+import { MARK, evidence, forgetInstalled, indexLost, keepEvidence, prepareDeletion, watchRecords } from './installed';
 
 /** The whole of it, so a damaged one is never taken for the person's request. */
 const REQUEST = '{"t":"vita-deletion","v":1}';
@@ -140,7 +140,7 @@ async function finish(files: BackupFiles, asUnsure: boolean): Promise<DeletionOu
   try {
     // Each time: the index may have been lost since the person asked. Before
     // anything is deleted, because what shows it goes too.
-    unsure = (await indexLost(files)) || unsure;
+    unsure = (await prepareDeletion(files)) || unsure;
     // So that a loss from here on is noticed too, if this is interrupted.
     if ((await valuesLeft()).length > 0) await keepEvidence(files).catch(() => undefined);
     if (await erase(files)) {

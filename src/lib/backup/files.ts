@@ -11,6 +11,7 @@
  *   Documents/vita-restore/journal.json       the restore in progress, and everything it replaced
  *   Documents/vita-deletion.json              the person asked to delete everything, and it is not finished
  *   Documents/vita-installed.json             VITA has kept records here (see `installed.ts`)
+ *   Documents/vita-writes/<id>.json           what a value held, until a change to it is confirmed (see `installed.ts`)
  *   Caches/vita-backup/                       a backup being handed over
  *   Caches/vita-chosen/                       a backup chosen to restore, until it is restored or left
  *   Caches/ImagePicker/                       the photo picker's own copies of photos chosen for VITA
@@ -40,8 +41,8 @@ export function newOperationId(): string {
 }
 
 /** Every folder that is only VITA's, whatever is in it. */
-export type OwnedFolder = 'photos' | 'restores' | 'outgoing' | 'chosen' | 'picked';
-export const OWNED_FOLDERS: readonly OwnedFolder[] = ['restores', 'outgoing', 'chosen', 'picked', 'photos'];
+export type OwnedFolder = 'photos' | 'restores' | 'outgoing' | 'chosen' | 'picked' | 'writes';
+export const OWNED_FOLDERS: readonly OwnedFolder[] = ['restores', 'outgoing', 'chosen', 'picked', 'writes', 'photos'];
 
 export interface BackupWriter {
   /** Where the file is being written, so a failed one can be deleted. */
@@ -119,6 +120,14 @@ export interface BackupFiles {
   /** Puts it in place: written aside, read back, renamed. */
   publishInstalled(text: string): Promise<void>;
   removeInstalled(): Promise<void>;
+
+  /** The id of every value kept until a change to it is confirmed. Throws if that cannot be told. */
+  keptWrites(): Promise<string[]>;
+  readWrite(id: string): Promise<string>;
+  /** Puts one in place: written aside, read back, renamed. */
+  keepWrite(id: string, text: string): Promise<void>;
+  /** Deletes one. Throws unless it is gone. */
+  dropWrite(id: string): Promise<void>;
 }
 
 /* ── on the phone ──────────────────────────────────────────────────── */
@@ -143,8 +152,11 @@ const marker = (id: string) => new File(operationFolder(id), 'done.json');
 
 const DELETION = 'vita-deletion.json';
 const INSTALLED = 'vita-installed.json';
+const WRITES = 'vita-writes';
+const writeFile = (id: string, ending: 'json' | 'new') => new File(Paths.document, WRITES, `${id}.${ending}`);
 const owned: Record<OwnedFolder, () => [Directory, string]> = {
   photos: () => [Paths.document, 'journey-photos'],
+  writes: () => [Paths.document, WRITES],
   restores: () => [Paths.document, RESTORE],
   outgoing: () => [Paths.cache, OUTGOING],
   chosen: () => [Paths.cache, CHOSEN],
@@ -164,9 +176,11 @@ const listed = (parent: Directory, name: string) => {
 const readNote = async (name: string) => (listed(Paths.document, name) ? new File(Paths.document, name).text() : null);
 /**
  * iOS cannot rename over a file, so for a moment while one is replaced only
- * the new one is there: whole, as `<name>.next`.
+ * the new one is there: whole, as `<name>.next`. A first one has nothing to
+ * replace and can be cut short, so where `.next` is ever read it is written
+ * under another `ending`, which nothing reads.
  */
-async function publishNote(name: string, text: string) {
+async function publishNote(name: string, text: string, ending = 'next') {
   const target = new File(Paths.document, name);
   const aside = new File(Paths.document, `${name}.next`);
   if (aside.exists) {
@@ -174,10 +188,11 @@ async function publishNote(name: string, text: string) {
     if (target.exists) aside.delete();
     else await new File(Paths.document, `${name}.next`).move(target);
   }
-  const next = new File(Paths.document, `${name}.next`);
+  const own = `${name}.${new File(Paths.document, name).exists ? 'next' : ending}`;
+  const next = new File(Paths.document, own);
   try {
     await next.write(text);
-    if ((await new File(Paths.document, `${name}.next`).text()) !== text) throw new Error('It did not read back.');
+    if ((await new File(Paths.document, own).text()) !== text) throw new Error('It did not read back.');
   } catch (error) {
     deleteQuietly(next);
     throw error;
@@ -188,7 +203,7 @@ async function publishNote(name: string, text: string) {
   await next.move(replaced);
 }
 async function removeNote(name: string) {
-  for (const each of [name, `${name}.next`]) {
+  for (const each of [name, `${name}.next`, `${name}.new`]) {
     const file = new File(Paths.document, each);
     if (file.exists) file.delete();
   }
@@ -420,8 +435,32 @@ export const deviceBackupFiles: BackupFiles = {
   removeDeletion: () => removeNote(DELETION),
   // Taken for missing, it would say that nothing was ever kept here.
   readInstalled: async () => (await readNote(INSTALLED)) ?? readNote(`${INSTALLED}.next`),
-  publishInstalled: (text) => publishNote(INSTALLED, text),
+  publishInstalled: (text) => publishNote(INSTALLED, text, 'new'),
   removeInstalled: () => removeNote(INSTALLED),
+
+  async keptWrites() {
+    if (!listed(Paths.document, WRITES)) return [];
+    const names = new Directory(Paths.document, WRITES).list().map((item) => item.name);
+    return names.filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -'.json'.length));
+  },
+  readWrite: (id) => writeFile(id, 'json').text(),
+  async keepWrite(id, text) {
+    new Directory(Paths.document, WRITES).create({ intermediates: true, idempotent: true });
+    const aside = writeFile(id, 'new');
+    try {
+      await aside.write(text);
+      if ((await writeFile(id, 'new').text()) !== text) throw new Error('It did not read back.');
+      await aside.move(writeFile(id, 'json'));
+    } catch (error) {
+      deleteQuietly(writeFile(id, 'new'));
+      throw error;
+    }
+  },
+  async dropWrite(id) {
+    const file = writeFile(id, 'json');
+    if (file.exists) file.delete();
+    if ((await this.keptWrites()).includes(id)) throw new Error('It is still there.');
+  },
 };
 
 /* ── handing a backup to the person, and taking one back ────────────── */

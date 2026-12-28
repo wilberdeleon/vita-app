@@ -80,7 +80,7 @@ import {
   sha256,
 } from './format';
 import { OPERATION_ID, newOperationId, previousFolder, stagedFolder, type BackupFiles } from './files';
-import { anyStored, forgetUnread, keepEvidence, noteMissing, willRestore } from './installed';
+import { anyStored, forgetUnread, keepEvidence, noteMissing, noteReplaced } from './installed';
 
 /* ── what a set of records holds ──────────────────────────────────────── */
 
@@ -526,6 +526,18 @@ async function holdsResult(files: BackupFiles, journal: Journal): Promise<boolea
   return contentHash(values, photos) === journal.result;
 }
 
+/**
+ * The same, where no marker says that all of it was stored. iOS may answer with
+ * long values it failed to write, so they count only once they are written.
+ */
+async function storedResult(files: BackupFiles, journal: Journal): Promise<boolean> {
+  if (!(await holdsResult(files, journal))) return false;
+  const values = [...(await storedValues())];
+  if (values.length > 0) await AsyncStorage.multiSet(values);
+  await flushIndex();
+  return true;
+}
+
 /** Deletes every restore's files that no journal relies on. Best effort. */
 async function tidyOperations(files: BackupFiles, keep?: string) {
   try {
@@ -579,8 +591,12 @@ async function settleJournal(files: BackupFiles, mayPutBack: boolean): Promise<S
       setRestoreUnresolved(true);
       return 'untrusted';
     }
+    await noteReplaced(
+      files,
+      journal.previous.map(([key]) => key),
+    );
     const marker = await files.readMarker(journal.id);
-    if (marker === markerText(journal) || (await holdsResult(files, journal))) {
+    if (marker === markerText(journal) || (await storedResult(files, journal))) {
       // Nothing could be recorded or deleted since, so if there is nothing now, iOS has lost it.
       const lost = !(await anyStored()) && !(await holdsResult(files, journal));
       if (lost) await noteMissing(files);
@@ -626,7 +642,7 @@ export function restoreBackup(files: BackupFiles, backup: CheckedBackup): Promis
     try {
       // The journal must hold what is stored, not what iOS only has in memory.
       await settleStorage();
-      await willRestore(files, [...backup.values.keys()]);
+      await noteReplaced(files, backup.values.keys());
       const paths = await files.list('photos');
       const previousPhotos: [string, string][] = [];
       for (const path of paths) previousPhotos.push([path, await files.digest('photos', path)]);

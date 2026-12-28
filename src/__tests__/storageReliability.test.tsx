@@ -107,6 +107,7 @@ beforeEach(async () => {
   files.journal = null;
   files.deletion = null;
   files.installed = null;
+  files.writes.clear();
   files.otherCopies = 'none';
 });
 afterEach(async () => {

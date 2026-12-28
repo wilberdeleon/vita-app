@@ -189,13 +189,14 @@ it('replaces the app while unfinished, never says it was deleted, and finishes o
   expect(files.folders.size).toBe(0);
 });
 
-it('finishes at launch, before a restore’s journal is looked at', async () => {
+it('finishes at launch, before a restore is recovered from its journal', async () => {
   files.deletion = REQUEST;
   files.journal = 'an old restore';
   const requestAtRead: (string | null)[] = [];
   const read = files.readJournal;
   files.readJournal = async () => {
-    requestAtRead.push(files.deletion);
+    // The deletion itself reads it for the names of values it must reach.
+    if (deletionState() !== 'running') requestAtRead.push(files.deletion);
     return read.call(files);
   };
   const app = await start();

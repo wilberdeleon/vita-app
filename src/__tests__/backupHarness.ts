@@ -19,6 +19,8 @@ export type MemoryFiles = BackupFiles & {
   deletion: string | null;
   /** The stored evidence that VITA has been used here. */
   installed: string | null;
+  /** Values kept until a change to them is confirmed, by id. */
+  writes: Map<string, string>;
   /** What VITA finds of backups in iOS's temporary folder. */
   otherCopies: 'none' | 'left' | 'unknown';
   /** What `freeSpace` reports. */
@@ -49,6 +51,7 @@ export function memoryFiles(): MemoryFiles {
     stray: new Map(),
     deletion: null,
     installed: null,
+    writes: new Map(),
     otherCopies: 'none',
     free: null,
     calls,
@@ -182,6 +185,7 @@ export function memoryFiles(): MemoryFiles {
       guard('clearOwned');
       files.stray.delete(name);
       if (name === 'photos') folders.delete('photos');
+      if (name === 'writes') files.writes.clear();
       if (name === 'restores') {
         for (const folder of [...folders.keys()]) if (operationOf(folder)) folders.delete(folder);
         files.markers.clear();
@@ -196,6 +200,7 @@ export function memoryFiles(): MemoryFiles {
       guard('ownedLeft');
       if ((files.stray.get(name)?.size ?? 0) > 0) return true;
       if (name === 'photos') return folders.has('photos');
+      if (name === 'writes') return files.writes.size > 0;
       if (name === 'restores') return restoreLeftovers(files).length > 0 || files.journal !== null;
       return name === 'outgoing' && outgoing.size > 0;
     },
@@ -226,6 +231,22 @@ export function memoryFiles(): MemoryFiles {
     async removeInstalled() {
       guard('removeInstalled');
       files.installed = null;
+    },
+    async keptWrites() {
+      guard('keptWrites');
+      return [...files.writes.keys()];
+    },
+    async readWrite(id) {
+      guard('readWrite');
+      return files.writes.get(id)!;
+    },
+    async keepWrite(id, text) {
+      guard('keepWrite');
+      files.writes.set(id, text);
+    },
+    async dropWrite(id) {
+      guard('dropWrite');
+      files.writes.delete(id);
     },
   };
   return files;
