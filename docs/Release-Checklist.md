@@ -13,8 +13,10 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 - [ ] Export and restore checked on a real iPhone
 - [x] Interrupted changes settled at launch approved by Codex (`03d29ae`), tested with invented data
 - [ ] Interrupted changes checked on a real iPhone
-- [ ] Delete everything: built and tested with invented data; P1, P3, P4 and P5 approved by Codex; P2-A corrected, needs its verification
-- [ ] **Required:** someone locked in a restore that cannot be settled can delete everything from that screen, separately confirmed, and VITA opens only once that is verified
+- [x] Delete everything approved by Codex (`ae1ff17`), tested with invented data
+- [ ] Storage reliability, and deleting everything from a restore that cannot be settled: built and tested with invented data; needs Codex's review
+- [ ] Storage reliability checked on a real iPhone: the day changing at midnight and with the time zone; an update over existing records opens as usual
+- [ ] **Required:** people can see and settle the records VITA is keeping, and make a backup when one list cannot be read (roadmap, start of phase 5)
 - [ ] Delete everything checked on a real iPhone **that holds no real records**
 - [ ] Delete a Journey, and a finished one's photos and weigh-ins, on their own
 - [ ] The placeholder name in `src/features/auth/AuthProvider.tsx`. Everyone is greeted as the founder
@@ -27,7 +29,8 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 **To verify**
 
 - [ ] Upgrading over existing data keeps it
-- [ ] What survives an iOS backup and restore
+- [ ] What survives an iOS backup and restore, with a production build. VITA should say it can't find the records, not open as new
+- [ ] On a production build and a phone without real records: a damaged or missing storage index shows "VITA can't find your records". Expo Go gives no way to do this
 
 ## Before release
 
@@ -52,7 +55,7 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 
 - [ ] Whether Peptides is acceptable to App Review in its final form. Describe it openly in the review notes; never hide it
 - [ ] [Medical device declaration](https://developer.apple.com/help/app-store-connect/manage-app-information/declare-regulated-medical-device-status)
-- [ ] Whether health records may be in an iCloud device backup ([5.1.3](https://developer.apple.com/app-store/review/guidelines/#5.1.3))
+- [ ] Whether health records may be in an iCloud device backup ([5.1.3](https://developer.apple.com/app-store/review/guidelines/#5.1.3)). Then either include the records or exclude the photos: today only photos are included
 - [ ] The name "VITA" is available
 - [ ] Encryption declaration, age rating, App Privacy answers
 - [ ] VoiceOver, Reduced Motion, smallest and largest iPhone, offline

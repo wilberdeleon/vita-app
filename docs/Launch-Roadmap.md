@@ -5,7 +5,7 @@ The only plan. It replaces the Sprint 0–9 roadmap. Each phase needs its own au
 | Phase | Outcome | Status |
 |---|---|---|
 | 1. Foundation reset | Records cannot be silently lost; one clean, recoverable baseline | Done. Approved by Codex at `be8756b`, December 2026 |
-| 2. Data ownership | People can export, restore and delete everything | 2.1, backup and restore: approved by Codex at `80619a9`, December 2026. 2.2, interrupted changes: approved by Codex at `03d29ae`, December 2026. 2.3, deleting everything: built; Codex approved P1, P3, P4 and P5 at `3129951`; P2-A corrected, awaiting its verification. None checked on an iPhone yet. The rest not authorized |
+| 2. Data ownership | People can export, restore and delete everything | 2.1, backup and restore: approved by Codex at `80619a9`, December 2026. 2.2, interrupted changes: approved by Codex at `03d29ae`, December 2026. 2.3, deleting everything: approved by Codex at `ae1ff17`, December 2026. 2.4, storage reliability: built, awaiting Codex's review. None checked on an iPhone yet. The rest not authorized |
 | 3. Product identity | One clear, finished-looking app | Not authorized |
 | 4. Signature experience | Journey delivers its payoff | Not authorized |
 | 5. Production hardening | A trustworthy release build | Not authorized |
@@ -22,15 +22,12 @@ Comes first because, today, a lost phone is a lost history.
 
 - **2.1 Backup and restore (approved by Codex at `80619a9`; iPhone check outstanding).** Export to one file the person keeps: every collection, photos included, with a format version. Restore from that file: check all of it before writing any of it, never merge, undo on failure.
 - **2.2 Interrupted changes (approved by Codex at `03d29ae`; iPhone check outstanding).** A change to two records that the app closes in the middle of is settled at the next launch: a dose without its answer or on two days, a starting weigh-in without its Journey, a photo without its record or its image.
-- **2.3 Deleting everything (built; Codex approved P1, P3, P4 and P5 at `3129951`; P2-A corrected, awaiting its verification; iPhone check outstanding).** One confirmed action in Settings deletes every record, photo and setting VITA keeps on the phone, whether or not VITA can read or show it. It finishes even if interrupted, and says it is done only once that is checked. Nothing from before it can delete or bring back anything after it.
-- **Way out of a restore that cannot be settled (required before release; not started, needs authorization).** The recovery screen offers only Try Again, so a person whose restore can never be settled is locked out for good. It must also offer to delete everything, separately confirmed. That uses the existing deletion, says plainly that the remaining records and what could still recover them are destroyed, and is verified before VITA opens. It must not bring back "Keep Everything as It Is".
-- **Recover unreadable data.** Phase 1 keeps it safe but leaves that collection locked. Offer to export the raw copy and start fresh, with consent. The same for goals, for records that contradict each other, and for a held Journey, which blocks starting a new one.
-- **Look at and settle doubtful records.** Show, without changing anything, what 2.2 keeps because it cannot decide: damaged or conflicting notes and what they are about, and images it cannot recognize. Then let the person decide. Until then the only way out of a restore that cannot be settled, or a damaged note, is to keep it or to delete everything, and nobody should have to lose real history for that. It needs: what each one is about and which records it holds back; a copy the person can save first; and settling one without touching the rest. From the restore recovery screen, which offers only Try Again, neither that nor deleting everything can be reached; see the way out above.
+- **2.3 Deleting everything (approved by Codex at `ae1ff17`; iPhone check outstanding).** One confirmed action in Settings deletes every record, photo and setting VITA keeps on the phone, whether or not VITA can read or show it. It finishes even if interrupted, and says it is done only once that is checked. Nothing from before it can delete or bring back anything after it.
+- **2.4 Storage reliability (built, awaiting Codex's review; iPhone check outstanding).** VITA no longer opens as new when iOS has lost its records, never treats a list it could not read as empty, and says when it cannot be sure that everything is deleted. Someone stuck in a restore that cannot be settled can delete everything from that screen, separately confirmed. The day changes at midnight and with the time zone, and an old form cannot undo a newer change. What cannot be solved from inside the app is under "Known limits" in [Architecture](Architecture.md).
+- **Look at and settle doubtful records:** moved to the start of phase 5, with exactly what it needs. Until then such records stay locked and safe.
 - **Delete one thing:** a Journey, or a completed Journey's weigh-ins and photos, without deleting everything. Include records VITA holds but cannot show.
 - **Old weigh-ins** from before Journeys exist but appear nowhere. Show them.
-- **The storage index and large values (2.4).** The storage library does not report a failure to delete a value over 1,024 characters. It also starts empty if its index is damaged. Keep separate evidence that records existed, so VITA can warn instead of welcoming a new user.
-- **Dates:** roll over at midnight while open; decide what travel between time zones means.
-- **Device backup:** decide and test. Records are excluded from iOS backup today while photo files are not.
+- **Device backup:** what happens today is known and explained to the person; the decision needs a production build, so it is in phase 5.
 
 Done when export, wipe and restore returns everything, and the interrupted cases are tested.
 
@@ -47,6 +44,16 @@ Real weight trend · Then vs Now · the finished-Journey summary · viewing past
 Done when a Journey can be started, recorded, compared, finished, revisited and deleted.
 
 ## 5. Production hardening
+
+**First: look at and settle records VITA is keeping.** Required before the beta. It is placed here so that it uses the approved design and lands before anyone else's records are at stake. One plain list, reached from Backup & Restore, and no more than this:
+
+1. **What is held:** unreadable lists and goals, records that contradict each other, a held Journey, damaged or conflicting notes, and images VITA cannot recognize. For each: what kind, which day or name if known, and what it stops the person doing. Opening it changes nothing.
+2. **A backup that says what it leaves out.** Today one unreadable list stops every backup, and the only way out is to delete everything and restore an older one. It must save everything readable, and the raw text of the rest where there is any, and say plainly that it is not complete. It must never pass for a complete backup.
+3. **Settle one at a time,** separately confirmed and only after such a copy is offered: remove a damaged item, or choose which of two versions to keep. Nothing else changes.
+
+Not included: editing raw data, merging, guessing which version is right, or repairing iOS's storage.
+
+**Device backup: decide, then build and test.** Records are left out of iPhone backups and photo files are in them. The setting (`RCTAsyncStorageExcludeFromBackup`) exists only in a production build. Either include the records or leave the photos out, so that the two always travel together. Including them puts health records in iCloud backups, which Apple's rules may not allow: see the [checklist](Release-Checklist.md).
 
 App identity and cloud builds with EAS · permissions · Expo and dependency updates · food provider key, contact and credit · previews out of the release bundle · photo size, food cache, profiling · VoiceOver and small iPhones · privacy policy and support page.
 

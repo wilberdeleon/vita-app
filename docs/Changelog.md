@@ -11,9 +11,17 @@ What changed for the people using VITA, and what developers must know. Newest fi
 
 - **Delete Everything** in Settings: every record, photo and setting VITA keeps on your iPhone, including anything it can't read or show. It offers a backup first, asks, finishes even if VITA closes in the middle, and says it is done only once it has checked. If iOS may still hold a temporary copy of a backup you chose, it says that instead of "Everything was deleted". Backups you saved elsewhere are not touched.
 - **VITA puts right a change the app closed in the middle of**, and says so the next time it opens: a dose marked as taken, a day cleared or put back, a dose moved to another date, a Journey being started, a photo being added or deleted. It never deletes a dose to do it.
+- **VITA can't find your records:** if iOS loses VITA's records, or your phone was set up from an iPhone backup, VITA says so and changes nothing until you decide. It used to open as if it were new.
+- **Delete Everything** is also on the screen shown when a restore can be neither finished nor undone. It explains what is lost and asks separately.
 
 **Fixed**
 
+- A list that iOS failed to read once could look empty the next time, and the next save could then erase it. It stays marked as unreadable, and VITA saves nothing until it has been opened again.
+- A save tried again after a failure could be reported as saved without being stored.
+- Delete Everything could miss a long list that iOS failed to delete. It now blanks those first, and says when it can't confirm that everything is gone.
+- VITA stayed on yesterday when left open past midnight or taken to another time zone. A *Taken* sheet opened before midnight could record on the next day.
+- After travel, correcting a dose's amount could move it to another day, and a Journey's first weigh-in could not be corrected or deleted, nor a new one added, if the local date was before the Journey began.
+- An edit screen left open could put back an older amount, serving, weight or schedule. It is now refused, and says the record has changed.
 - Temporary copies of progress photos, made by iOS when one is taken or chosen, stayed in VITA's cache. They are now deleted when VITA opens.
 - If the app closed while *Taken* was being saved, the day looked unanswered, and marking it again recorded a second dose. A dose could also be left on two days, a starting weight without its Journey, or a photo without its image.
 - If VITA's note about an unfinished change is damaged or does not match your records, nothing is removed or replaced because of it, and a dose it may be about cannot be recorded a second time.
@@ -49,7 +57,7 @@ What changed for the people using VITA, and what developers must know. Newest fi
 - Code nothing used: the Supabase client and package, the original Journey stages, an old timeline and two components.
 - About 247,000 words of documents, replaced by the short set listed in the README. The originals are at `vita-pre-v1-reset`.
 
-Stored data keeps the same names and shapes. No migration is needed.
+Stored data keeps the same names and shapes. No migration is needed. New: the value `vita:installed` and the file `vita-installed.json`.
 
 ## Sprint 6: Journey (October 2026)
 
