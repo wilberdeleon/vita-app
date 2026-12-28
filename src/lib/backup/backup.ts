@@ -42,6 +42,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { UnreadableDataError, allKeys, flushIndex, readTexts } from '../daily/storage';
 import { forgetSession, onceEverythingPaused, openSession, sessionEra, withEverythingPaused, type Session } from '../daily/safeList';
 import { NAMESPACE } from '../daily/keys';
 import {
@@ -79,6 +80,7 @@ import {
   sha256,
 } from './format';
 import { OPERATION_ID, newOperationId, previousFolder, stagedFolder, type BackupFiles } from './files';
+import { forgetUnread } from './installed';
 
 /* ── what a set of records holds ──────────────────────────────────────── */
 
@@ -158,24 +160,12 @@ export function summarize(values: ReadonlyMap<string, string>, photoFiles: reado
   return summary;
 }
 
-/** A stored value was listed but could not be read, so a complete copy cannot be made. */
-class IncompleteReadError extends Error {}
-
 /**
  * Every backed-up value as stored. Throws rather than leave out a key that
- * was listed and then could not be read: a copy missing it is not complete.
+ * was listed and then could not be read, at any time since the app opened: a
+ * copy missing it is not complete.
  */
-async function storedValues(): Promise<Map<string, string>> {
-  const keys = (await AsyncStorage.getAllKeys()).filter(isBackedUpKey).sort();
-  const pairs = await AsyncStorage.multiGet(keys);
-  const values = new Map<string, string>();
-  for (const [key, value] of pairs) {
-    if (typeof value !== 'string') throw new IncompleteReadError(key);
-    values.set(key, value);
-  }
-  if (values.size !== keys.length || keys.some((key) => !values.has(key))) throw new IncompleteReadError('listed keys');
-  return values;
-}
+const storedValues = async () => readTexts((await allKeys()).filter(isBackedUpKey).sort());
 
 /** What a backup made now would hold. */
 export async function summarizeDevice(files: BackupFiles): Promise<BackupSummary> {
@@ -209,7 +199,8 @@ export function createBackup(files: BackupFiles, app: string, now = new Date()):
     try {
       values = await storedValues();
     } catch (error) {
-      throw error instanceof IncompleteReadError ? new BackupNotMadeError(UNREADABLE_RECORDS) : error;
+      if (error instanceof UnreadableDataError) throw new BackupNotMadeError(UNREADABLE_RECORDS);
+      throw error;
     }
     const photos = await files.list('photos');
     // Never write a backup that VITA would refuse to restore.
@@ -459,11 +450,14 @@ async function photosMatch(files: BackupFiles, expected: ReadonlyMap<string, str
   return true;
 }
 
-async function replaceStored(values: Iterable<[string, string]>) {
+async function replaceStored(files: BackupFiles, values: Iterable<[string, string]>) {
   const current = (await AsyncStorage.getAllKeys()).filter(isBackedUpKey);
   if (current.length) await AsyncStorage.multiRemove(current);
   const next = [...values];
   if (next.length) await AsyncStorage.multiSet(next);
+  // What follows reads from memory, so the index must be on disk by now.
+  await flushIndex();
+  await forgetUnread(files);
 }
 
 /**
@@ -473,7 +467,7 @@ async function replaceStored(values: Iterable<[string, string]>) {
  */
 async function putBack(files: BackupFiles, journal: Journal): Promise<boolean> {
   try {
-    await replaceStored(journal.previous);
+    await replaceStored(files, journal.previous);
     const aside = previousFolder(journal.id);
     // Only this restore's own folder can hold the images it set aside.
     if (await files.exists(aside)) {
@@ -519,7 +513,7 @@ async function holdsResult(files: BackupFiles, journal: Journal): Promise<boolea
   try {
     values = await storedValues();
   } catch (error) {
-    if (error instanceof IncompleteReadError) return false;
+    if (error instanceof UnreadableDataError) return false;
     throw error;
   }
   const photos = new Map<string, string>();
@@ -653,7 +647,7 @@ export function restoreBackup(files: BackupFiles, backup: CheckedBackup): Promis
     try {
       if (journal.hadPhotos) await files.move('photos', previousFolder(journal.id));
       if (backup.photos.size > 0) await files.move(stagedFolder(journal.id), 'photos');
-      await replaceStored(backup.values);
+      await replaceStored(files, backup.values);
       const same = (await storedMatches(backup.values)) && (await photosMatch(files, backup.photos));
       if (!same) throw new Error('The restored records are not what the backup holds.');
       await files.writeMarker(journal.id, markerText(journal));

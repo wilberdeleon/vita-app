@@ -69,7 +69,7 @@ afterEach(async () => {
 });
 
 describe('R1: the recovery screen', () => {
-  /** Presses everything it offers, and agrees to everything that asks. */
+  /** Presses everything it offers, and agrees to all that asks but deleting everything (see `recoveryDeletion.test.tsx`). */
   async function pressEverything(tree: ReactTestRenderer) {
     const labels = new Set<string>(
       tree.root
@@ -82,7 +82,7 @@ describe('R1: the recovery screen', () => {
       await settle();
       for (const call of alert.mock.calls.splice(0)) {
         for (const choice of (call[2] ?? []) as { style?: string; onPress?: () => void }[]) {
-          if (choice.style !== 'cancel') await act(async () => choice.onPress?.());
+          if (choice.style !== 'cancel' && choice.style !== 'destructive') await act(async () => choice.onPress?.());
           await settle();
         }
       }
@@ -103,7 +103,7 @@ describe('R1: the recovery screen', () => {
     expect(files.journal).toBe(journal);
     expect(files.folders.get(previousFolder(backup.id))?.get('j1/p.jpg')).toBe(ORIGINAL);
     expect(isRestoreUnresolved()).toBe(true);
-    expect([...offered]).toEqual(['Try Again']);
+    expect([...offered]).toEqual(['Try Again', 'Delete Everything']);
 
     files.fail('move', 1, 0);
     await pressEverything(tree);

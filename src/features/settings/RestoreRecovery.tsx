@@ -1,18 +1,20 @@
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
 import { Button, Screen } from '../../components/ui';
-import { deviceBackupFiles, recoverInterruptedRestore, reloadEverything, type BackupFiles } from '../../lib/backup';
-import { useSession } from '../../lib/daily';
-import { spacing, typography } from '../../theme/tokens';
+import { deleteEverything, deviceBackupFiles, recoverInterruptedRestore, reloadEverything, type BackupFiles } from '../../lib/backup';
+import { RefusedError, useSession } from '../../lib/daily';
+import { palette, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeProvider';
+import { tellDeleted } from './DeleteEverything';
 
 /**
  * Shown in place of the whole app while a restore is unresolved: its journal
  * can still replace what is stored, so nothing may be recorded until it is
  * settled. No provider is mounted behind it.
  *
- * It offers no way to give up. That would discard photos that can still be put
- * back, or leave records beside the wrong ones.
+ * It offers no way to go on with what is stored: that would discard photos that
+ * can still be put back, or leave records beside the wrong ones. The only other
+ * way out is to delete everything, which takes its own confirmation each time.
  */
 export function RestoreRecovery({ files = deviceBackupFiles }: { files?: BackupFiles }) {
   const { surfaces } = useTheme();
@@ -46,6 +48,29 @@ export function RestoreRecovery({ files = deviceBackupFiles }: { files?: BackupF
     reloadEverything();
   };
 
+  const erase = async () => {
+    if (trying.current) return;
+    trying.current = true;
+    setBusy(true);
+    setMessage(null);
+    // From here the deletion's own screen stands in for this one, unless it did not begin.
+    const outcome = await deleteEverything(files, session).catch((error: unknown) => error);
+    setBusy(false);
+    if (outcome === 'unchanged' || outcome instanceof Error) {
+      trying.current = false;
+      setMessage(outcome instanceof RefusedError ? outcome.message : 'VITA couldn’t start deleting. Nothing was deleted, and you can try again.');
+    } else if (tellDeleted(outcome as Parameters<typeof tellDeleted>[0])) reloadEverything();
+  };
+  const confirmErase = () =>
+    Alert.alert(
+      'Delete everything in VITA?',
+      'This destroys every record and photo VITA still has on this iPhone, and everything it kept to finish or undo the restore, so neither will be possible any more. This can’t be undone. Only a backup you have saved outside VITA can bring records back.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete Everything', style: 'destructive', onPress: () => void erase() },
+      ],
+    );
+
   return (
     <Screen contentGap={spacing.l}>
       <Text style={[styles.title, { color: surfaces.text }]} accessibilityRole="header">
@@ -64,10 +89,15 @@ export function RestoreRecovery({ files = deviceBackupFiles }: { files?: BackupF
       {busy ? (
         <View style={styles.busy} accessibilityLiveRegion="polite">
           <ActivityIndicator color={surfaces.textSecondary} />
-          <Text style={[styles.body, { color: surfaces.textSecondary }]}>Trying again…</Text>
+          <Text style={[styles.body, { color: surfaces.textSecondary }]}>Please wait…</Text>
         </View>
       ) : null}
       <Button label="Try Again" variant="neutral" disabled={busy} onPress={() => void retry()} />
+      <Text style={[styles.body, { color: surfaces.textSecondary }]}>
+        If trying again never works, you can delete everything and start over. Backups you saved outside VITA stay where
+        they are, and you can restore one afterwards.
+      </Text>
+      <Button label="Delete Everything" variant="soft" color={palette.fat} disabled={busy} onPress={confirmErase} />
     </Screen>
   );
 }

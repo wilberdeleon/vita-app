@@ -15,11 +15,26 @@
  * ordinary records, and nothing that shares an id with one can be changed or
  * deleted: which of the two was meant is not VITA's to guess, and deleting
  * one would let the other appear in its place.
+ *
+ * ## What iOS's storage does not say
+ *
+ * AsyncStorage keeps one index file with every short value in it, and each
+ * value over 1,024 characters in a file of its own. From its source
+ * (`ios/RNCAsyncStorage.mm`, 2.2.0), and so handled here:
+ *
+ * - **A value whose file cannot be read is dropped from the index in memory.**
+ *   Asked again, it is "never written", and the next write of anything stores
+ *   the index without it. So a value that was listed and then could not be
+ *   read is remembered as *lost*: it stays unreadable, and nothing is written
+ *   until the app has been opened again, when it may well be readable.
+ * - **If the index could not be written, trying again can report success
+ *   without writing it.** So after any failure the index is written on purpose
+ *   before a save counts (`flushIndex`).
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isRecord } from './guards';
-import { guardWrite } from './writeGate';
+import { guardWrite, setStorageAtRisk } from './writeGate';
 
 /** Something is stored under `key`, but not in a form VITA can read. Never carries the contents. */
 export class UnreadableDataError extends Error {
@@ -37,9 +52,152 @@ export class RecordConflictError extends Error {
   }
 }
 
+/* ── values that were there and could not be read ─────────────────────── */
+
+/** By key: whether a later launch might still read it, so nothing may be written before that. */
+const lost = new Map<string, boolean>();
+/** Keys whose read failed since the app opened: their file may be there after all. */
+const failed = new Set<string>();
+/** When VITA last deleted each key, so that is never mistaken for losing it. */
+const removed = new Map<string, number>();
+let clock = 0;
+
+type Watch = {
+  /** Stores which keys are lost, outside this storage. Resolves whether that worked. */
+  lost(keys: readonly string[]): Promise<boolean>;
+  /** A value was stored. */
+  stored(): void;
+};
+let watch: Watch | null = null;
+export function watchStorage(next: Watch | null) {
+  watch = next;
+}
+
+const updateRisk = () => setStorageAtRisk([...lost.values()].some(Boolean));
+
+function noteLost(keys: readonly string[]) {
+  const found = keys.filter((key) => !lost.has(key));
+  if (found.length === 0) return;
+  for (const key of found) lost.set(key, true);
+  updateRisk();
+  // Where there is nothing to come back, only remembering it matters.
+  void watch?.lost([...lost.keys()]).then((stored) => {
+    if (!stored) return;
+    for (const key of found) if (lost.has(key) && !failed.has(key)) lost.set(key, false);
+    updateRisk();
+  });
+}
+function noteFound(key: string) {
+  failed.delete(key);
+  if (lost.delete(key)) updateRisk();
+}
+/** Keys an earlier launch lost and this one could not read either. They stay locked; the rest may be used. */
+export function lockLost(keys: readonly string[]) {
+  for (const key of keys) lost.set(key, false);
+  updateRisk();
+}
+/** Once these were deleted or replaced on purpose, so that nothing of them is missing. */
+export function forgetLost(which: (key: string) => boolean = () => true) {
+  for (const key of [...lost.keys(), ...failed]) {
+    if (!which(key)) continue;
+    lost.delete(key);
+    failed.delete(key);
+  }
+  updateRisk();
+}
+
+let listing: Promise<readonly string[]> | null = null;
+/** What the index lists now. Reads that start together share one. */
+function listed(): Promise<readonly string[]> {
+  if (!listing) {
+    const mine = AsyncStorage.getAllKeys().finally(() => {
+      if (listing === mine) listing = null;
+    });
+    listing = mine;
+  }
+  return listing;
+}
+
+/** Values by key, `null` for one never written. Throws `UnreadableDataError` for one that was there. */
+async function read(keys: readonly string[]): Promise<Map<string, string | null>> {
+  const began = clock;
+  const wasListed = await listed();
+  const kept = (key: string) => (removed.get(key) ?? -1) <= began;
+  let pairs: readonly (readonly [string, string | null])[];
+  try {
+    pairs =
+      keys.length === 1 ? [[keys[0], await AsyncStorage.getItem(keys[0])]] : await AsyncStorage.multiGet([...keys]);
+  } catch (error) {
+    for (const key of keys) if (wasListed.includes(key)) failed.add(key);
+    // Not a listing that began before this.
+    const now = await AsyncStorage.getAllKeys().catch(() => null);
+    const dropped = now ? keys.filter((key) => wasListed.includes(key) && !now.includes(key) && kept(key)) : [];
+    noteLost(dropped);
+    throw dropped.length > 0 ? new UnreadableDataError(dropped[0]) : error;
+  }
+  const values = new Map<string, string | null>(pairs);
+  const gone = keys.filter((key) => typeof values.get(key) !== 'string' && wasListed.includes(key) && kept(key));
+  noteLost(gone);
+  let missing: string | undefined;
+  for (const key of keys) {
+    if (typeof values.get(key) === 'string') noteFound(key);
+    else if (lost.has(key)) missing ??= key;
+  }
+  if (missing !== undefined) throw new UnreadableDataError(missing);
+  return values;
+}
+
+/** Every one of these as stored. Throws rather than leave one out. */
+export async function readTexts(keys: readonly string[]): Promise<Map<string, string>> {
+  if (keys.length === 0) return new Map();
+  const values = await read(keys);
+  for (const key of keys) if (typeof values.get(key) !== 'string') throw new UnreadableDataError(key);
+  return values as Map<string, string>;
+}
+
+/* ── writes ───────────────────────────────────────────────────────────── */
+
+const CHECK = 'vita:deletion-check';
+/** Makes iOS write its index, with everything it holds in memory. Rejects if it could not. */
+export async function flushIndex(): Promise<void> {
+  await AsyncStorage.setItem(CHECK, '1');
+  await AsyncStorage.removeItem(CHECK);
+}
+
+let failures = 0;
+let settledFailures = 0;
+/** Once the index is known to be written: everything was just replaced or deleted. */
+export function forgetFailures() {
+  settledFailures = failures;
+}
+async function saved(write: () => Promise<unknown>): Promise<void> {
+  try {
+    await write();
+    const seen = failures;
+    if (seen !== settledFailures) {
+      await flushIndex();
+      settledFailures = seen;
+    }
+  } catch (error) {
+    failures += 1;
+    throw error;
+  }
+}
+async function remove(key: string): Promise<void> {
+  removed.set(key, (clock += 1));
+  try {
+    await AsyncStorage.removeItem(key);
+  } finally {
+    removed.set(key, (clock += 1));
+  }
+}
+
 /** `undefined` only for a key that was never written. Throws if the value is not readable. */
 export async function readJson(key: string): Promise<unknown> {
-  const raw = await AsyncStorage.getItem(key);
+  return parsed(key, await readText(key));
+}
+
+function parsed(key: string, raw: string | null): unknown {
   if (raw === null) return undefined;
   try {
     return JSON.parse(raw) as unknown;
@@ -54,7 +212,8 @@ export async function readJson(key: string): Promise<unknown> {
  */
 export async function readPreference(key: string): Promise<unknown> {
   try {
-    return await readJson(key);
+    // Not `read`: losing one of these is no reason to stop saving records.
+    return parsed(key, await AsyncStorage.getItem(key));
   } catch (error) {
     if (error instanceof UnreadableDataError) return undefined;
     throw error;
@@ -63,29 +222,36 @@ export async function readPreference(key: string): Promise<unknown> {
 
 /** Refused while a restore runs or is unresolved (see `writeGate.ts`). */
 export function writeJson(key: string, value: unknown): Promise<void> {
-  return guardWrite(() => AsyncStorage.setItem(key, JSON.stringify(value)));
+  return guardWrite(async () => {
+    await saved(() => AsyncStorage.setItem(key, JSON.stringify(value)));
+    watch?.stored();
+  });
 }
 
 export function removeKey(key: string): Promise<void> {
-  return guardWrite(() => AsyncStorage.removeItem(key));
+  return guardWrite(() => saved(() => remove(key)));
 }
 
 /** A stored value exactly as it is, readable or not. `null` when there is none. */
-export function readText(key: string): Promise<string | null> {
-  return AsyncStorage.getItem(key);
+export async function readText(key: string): Promise<string | null> {
+  return (await read([key])).get(key) ?? null;
 }
 
 /** Keeps a value exactly as it is under another name. The first is deleted only once the second is stored. */
 export function setAside(key: string, under: string): Promise<void> {
   return guardWrite(async () => {
-    const text = await AsyncStorage.getItem(key);
-    if (text !== null) await AsyncStorage.setItem(under, text);
-    await AsyncStorage.removeItem(key);
+    const text = await readText(key);
+    await saved(async () => {
+      if (text !== null) await AsyncStorage.setItem(under, text);
+      await remove(key);
+    });
   });
 }
 
+/** Every key there is, those that can no longer be read included. */
 export async function allKeys(): Promise<readonly string[]> {
-  return AsyncStorage.getAllKeys();
+  const keys = await AsyncStorage.getAllKeys();
+  return lost.size === 0 ? keys : [...new Set([...keys, ...lost.keys()])];
 }
 
 /** How one stored list is read. */

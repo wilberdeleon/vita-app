@@ -15,6 +15,7 @@ export {
   type RestoreOutcome,
 } from './backup';
 export { deleteEverything, keepRecords, resumeDeletion, type DeletionOutcome } from './deletion';
+export { findRecords, openWithoutRecords, type RecordsState } from './installed';
 export {
   deviceBackupFiles,
   discardPickedBackup,

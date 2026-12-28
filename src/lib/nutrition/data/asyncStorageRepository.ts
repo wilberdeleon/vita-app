@@ -9,9 +9,9 @@
  * log is worse than a missing one. Left-out records stay on disk.
  */
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isValidLogDate, type LogDate } from '../../daily/dates';
 import {
+  allKeys,
   UnreadableDataError,
   carryForward,
   readJson,
@@ -315,7 +315,7 @@ export const asyncStorageNutritionRepository: NutritionRepository = {
    * be read is skipped: this only feeds suggestions.
    */
   async getRecentEntries(maxDays: number): Promise<FoodEntry[]> {
-    const keys = await AsyncStorage.getAllKeys();
+    const keys = await allKeys();
     const logDates = keys
       .filter((key) => key.startsWith(FOOD_LOG_KEY_PREFIX))
       .map((key) => key.slice(FOOD_LOG_KEY_PREFIX.length))

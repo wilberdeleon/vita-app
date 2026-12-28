@@ -82,7 +82,9 @@ const flat = (value: unknown): string =>
 const words = (tree: ReactTestRenderer) => tree.root.findAllByType(Text).map((node) => flat(node.props.children)).join('\n');
 const handler = (tree: ReactTestRenderer, label: string) =>
   tree.root.findAll((node) => typeof node.props.onPress === 'function' && node.props.label === label)[0].props.onPress as () => void;
-const stored = async () => Object.fromEntries(await AsyncStorage.multiGet([...(await AsyncStorage.getAllKeys())].sort()));
+/** All but the mark that VITA has kept records here (`lib/backup/installed.ts`). */
+const stored = async () =>
+  Object.fromEntries(await AsyncStorage.multiGet([...(await AsyncStorage.getAllKeys())].filter((key) => key !== 'vita:installed').sort()));
 const mounted = (tree: ReactTestRenderer) => tree.root.findAllByType(WaterProvider).length > 0;
 const newest = () => mockApps[mockApps.length - 1] as WholeApp;
 

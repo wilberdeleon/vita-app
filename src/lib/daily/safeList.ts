@@ -17,7 +17,7 @@
  * that already holds its lock must use the `…Now` methods.
  */
 
-import { RecordConflictError, type HeldListener } from './storage';
+import { RecordConflictError, forgetFailures, sameRecord, type HeldListener } from './storage';
 import { RefusedError, closeForRestore, guardWrite, pauseRefusal, reopenAfterRestore, taskRefusal } from './writeGate';
 
 export { RefusedError } from './writeGate';
@@ -77,7 +77,7 @@ export async function onceEverythingPaused<R>(task: () => Promise<R>): Promise<R
   return withEverythingPaused(task, true);
 }
 
-const forgetters: (() => void)[] = [];
+const forgetters: (() => void)[] = [forgetFailures];
 /**
  * Registers memory that outlives a provider but describes the records on this
  * device, such as a change that stopped halfway. It must go when every record
@@ -149,6 +149,16 @@ export class SaveFailedError extends Error {
   constructor(readonly unchanged: boolean) {
     super('save failed');
   }
+}
+
+/**
+ * For a form that was open on `seen`: throws if the stored record is no longer
+ * that, so an old form cannot undo a newer change. `next` is what it would
+ * store: if that is there already, an earlier try worked after all.
+ */
+export function requireUnchanged(stored: object, seen: object | undefined, next: object) {
+  if (!seen || sameRecord(stored, seen) || sameRecord(stored, next)) return;
+  throw new RefusedError('This has changed since you opened it. Nothing was changed. Go back and open it again to see the latest.');
 }
 
 /** What to tell the person. `unchanged` is said only when that is known. */
@@ -232,7 +242,8 @@ export function createSafeList<T>(
     try {
       await write(next);
     } catch (error) {
-      if (error instanceof RecordConflictError) throw error;
+      // Turned down before anything was written, and it says why.
+      if (error instanceof RecordConflictError || error instanceof RefusedError) throw error;
       // A rejected write may still have landed, so ask.
       const after = await loadNow().catch(() => null);
       throw new SaveFailedError(JSON.stringify(after) === before);

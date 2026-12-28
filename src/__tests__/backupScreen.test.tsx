@@ -64,7 +64,9 @@ async function answer(alert: jest.SpyInstance, text: string) {
   await act(async () => buttons.find((button) => button.text === text)!.onPress?.());
   await settle();
 }
-const stored = async () => Object.fromEntries(await AsyncStorage.multiGet([...(await AsyncStorage.getAllKeys())].sort()));
+/** All but the mark that VITA has kept records here (`lib/backup/installed.ts`). */
+const stored = async () =>
+  Object.fromEntries(await AsyncStorage.multiGet([...(await AsyncStorage.getAllKeys())].filter((key) => key !== 'vita:installed').sort()));
 
 let alert: jest.SpyInstance;
 beforeEach(async () => {

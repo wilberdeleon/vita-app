@@ -17,6 +17,9 @@
  *   launches too (`backup/deletion.ts`). Anything recorded meanwhile would be
  *   deleted with the rest.
  *
+ * A stored value that could not be read closes it to writes only: see
+ * `setStorageAtRisk`.
+ *
  * Every write to backed-up storage goes through `guardWrite`: `writeJson` and
  * `removeKey` in `storage.ts`, and the photo files.
  */
@@ -36,12 +39,16 @@ const RESTORING = 'VITA is restoring a backup. Nothing was changed; try again in
 const DELETING = "VITA hasn't finished deleting everything yet, so nothing can be added until it has. Nothing was changed.";
 const UNRESOLVED = "VITA hasn't finished a restore yet, so nothing can change until it has. Nothing was changed.";
 
+const AT_RISK =
+  "VITA couldn't read some of your records. To protect them, it saves nothing until you close VITA completely and open it again. Nothing was changed.";
+
 /** New coordinated tasks are refused; ones already admitted may still write. */
 let closing = false;
 /** No write may start. */
 let closed = false;
 let unresolved = false;
 let deletion: DeletionState = null;
+let atRisk = false;
 const inFlight = new Set<Promise<unknown>>();
 const listeners = new Set<() => void>();
 
@@ -56,7 +63,8 @@ export function taskRefusal(): string | null {
 export function writeRefusal(): string | null {
   if (deletion) return DELETING;
   if (unresolved) return UNRESOLVED;
-  return closed ? RESTORING : null;
+  if (closed) return RESTORING;
+  return atRisk ? AT_RISK : null;
 }
 
 /** Why nothing else that needs everything paused can start now, or `null`. */
@@ -114,6 +122,14 @@ export function setRestoreUnresolved(value: boolean) {
 
 export function isRestoreUnresolved(): boolean {
   return unresolved;
+}
+
+/**
+ * Set while any write would make iOS forget a value it failed to read (see
+ * `storage.ts`). Reading goes on, and deleting everything may still start.
+ */
+export function setStorageAtRisk(value: boolean) {
+  atRisk = value;
 }
 
 export function setDeletionState(value: DeletionState) {

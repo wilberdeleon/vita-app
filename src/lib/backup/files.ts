@@ -10,6 +10,7 @@
  *   Documents/vita-restore/<id>/done.json     written once that restore is verified: it is final
  *   Documents/vita-restore/journal.json       the restore in progress, and everything it replaced
  *   Documents/vita-deletion.json              the person asked to delete everything, and it is not finished
+ *   Documents/vita-installed.json             VITA has kept records here (see `installed.ts`)
  *   Caches/vita-backup/                       a backup being handed over
  *   Caches/vita-chosen/                       a backup chosen to restore, until it is restored or left
  *   Caches/ImagePicker/                       the photo picker's own copies of photos chosen for VITA
@@ -112,6 +113,12 @@ export interface BackupFiles {
   /** Puts it in place: written aside, read back, renamed. */
   publishDeletion(text: string): Promise<void>;
   removeDeletion(): Promise<void>;
+
+  /** The evidence that VITA has kept records here, or `null`. Throws if that cannot be told. */
+  readInstalled(): Promise<string | null>;
+  /** Puts it in place: written aside, read back, renamed. */
+  publishInstalled(text: string): Promise<void>;
+  removeInstalled(): Promise<void>;
 }
 
 /* ── on the phone ──────────────────────────────────────────────────── */
@@ -135,6 +142,7 @@ const restoreFile = (name: string) => new File(Paths.document, RESTORE, name);
 const marker = (id: string) => new File(operationFolder(id), 'done.json');
 
 const DELETION = 'vita-deletion.json';
+const INSTALLED = 'vita-installed.json';
 const owned: Record<OwnedFolder, () => [Directory, string]> = {
   photos: () => [Paths.document, 'journey-photos'],
   restores: () => [Paths.document, RESTORE],
@@ -151,6 +159,25 @@ const listed = (parent: Directory, name: string) => {
   if (!parent.exists) parent.create({ intermediates: true, idempotent: true });
   return parent.list().some((item) => item.name === name);
 };
+
+/* Small files of VITA's own, beside everything else. */
+const readNote = async (name: string) => (listed(Paths.document, name) ? new File(Paths.document, name).text() : null);
+async function publishNote(name: string, text: string) {
+  const aside = new File(Paths.document, `${name}.next`);
+  if (aside.exists) aside.delete();
+  await aside.write(text);
+  if ((await new File(Paths.document, `${name}.next`).text()) !== text) throw new Error('It did not read back.');
+  const target = new File(Paths.document, name);
+  if (target.exists) target.delete();
+  // A rename: it is either all there or not there.
+  await aside.move(target);
+}
+async function removeNote(name: string) {
+  for (const each of [name, `${name}.next`]) {
+    const file = new File(Paths.document, each);
+    if (file.exists) file.delete();
+  }
+}
 
 const CHUNK = 1 << 20;
 
@@ -373,27 +400,12 @@ export const deviceBackupFiles: BackupFiles = {
     return found;
   },
 
-  async readDeletion() {
-    return listed(Paths.document, DELETION) ? new File(Paths.document, DELETION).text() : null;
-  },
-
-  async publishDeletion(text) {
-    const aside = new File(Paths.document, `${DELETION}.next`);
-    if (aside.exists) aside.delete();
-    await aside.write(text);
-    if ((await new File(Paths.document, `${DELETION}.next`).text()) !== text) throw new Error('It did not read back.');
-    const target = new File(Paths.document, DELETION);
-    if (target.exists) target.delete();
-    // A rename: it is either all there or not there.
-    await aside.move(target);
-  },
-
-  async removeDeletion() {
-    for (const name of [DELETION, `${DELETION}.next`]) {
-      const file = new File(Paths.document, name);
-      if (file.exists) file.delete();
-    }
-  },
+  readDeletion: () => readNote(DELETION),
+  publishDeletion: (text) => publishNote(DELETION, text),
+  removeDeletion: () => removeNote(DELETION),
+  readInstalled: () => readNote(INSTALLED),
+  publishInstalled: (text) => publishNote(INSTALLED, text),
+  removeInstalled: () => removeNote(INSTALLED),
 };
 
 /* ── handing a backup to the person, and taking one back ────────────── */

@@ -5,14 +5,17 @@ import { StatusBar } from 'expo-status-bar';
 import { ToastProvider } from '../components/ui';
 import { AuthProvider } from '../features/auth/AuthProvider';
 import { DeletionProgress, tellDeleted } from '../features/settings/DeleteEverything';
+import { MissingRecords } from '../features/settings/MissingRecords';
 import { RestoreRecovery } from '../features/settings/RestoreRecovery';
 import {
   deviceBackupFiles,
+  findRecords,
   recoverInterruptedRestore,
   resumeDeletion,
   useDataGeneration,
   useDeletionState,
   useRestoreUnresolved,
+  type RecordsState,
 } from '../lib/backup';
 import { onSettled } from '../lib/daily/unfinished';
 import { JourneyProvider, PhotosProvider, WeightProvider } from '../lib/journey';
@@ -47,10 +50,11 @@ function RootStack() {
 /**
  * Before anything reads a record, and in this order: a deletion that never
  * finished is finished, so no journal can bring back what was deleted; then a
- * restore that never finished is undone. The person is told. Until both are
- * settled, nothing renders but the deletion's own screen.
+ * restore that never finished is undone; then VITA looks whether records that
+ * were kept here are missing. The person is told. Until each is settled,
+ * nothing renders but its own screen.
  */
-function useUnfinishedBusiness(deleting: boolean): boolean {
+function useUnfinishedBusiness(deleting: boolean, unresolved: boolean) {
   const [checked, setChecked] = useState(false);
   const [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -75,7 +79,12 @@ function useUnfinishedBusiness(deleting: boolean): boolean {
         }
       });
   }, [ready, settled]);
-  return settled;
+  const [records, setRecords] = useState<RecordsState | null>(null);
+  const mayLook = settled && !deleting && !unresolved && records === null;
+  useEffect(() => {
+    if (mayLook) void findRecords(deviceBackupFiles).then(setRecords);
+  }, [mayLook]);
+  return { settled, records, setRecords };
 }
 
 export default function RootLayout() {
@@ -85,7 +94,7 @@ export default function RootLayout() {
   // A change the app closed in the middle of is put right as its records load; say so.
   useEffect(() => onSettled((message) => Alert.alert("An earlier change didn't finish", message)), []);
   const deletion = useDeletionState();
-  const settled = useUnfinishedBusiness(deletion !== null);
+  const { settled, records, setRecords } = useUnfinishedBusiness(deletion !== null, unresolved);
   if (deletion) {
     return (
       <ThemeProvider key={generation}>
@@ -101,6 +110,15 @@ export default function RootLayout() {
       <ThemeProvider key={generation}>
         <StatusBar style="auto" />
         <RestoreRecovery />
+      </ThemeProvider>
+    );
+  }
+  if (records === null) return null;
+  if (records !== 'here') {
+    return (
+      <ThemeProvider key={generation}>
+        <StatusBar style="auto" />
+        <MissingRecords state={records} onLooked={setRecords} />
       </ThemeProvider>
     );
   }

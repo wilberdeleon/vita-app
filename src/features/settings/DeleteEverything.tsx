@@ -29,6 +29,15 @@ export function tellDeleted(outcome: DeletionOutcome | 'unclear' | 'unknown' | n
       'Your records were deleted',
       `${DONE}\n\nVITA couldn’t check iOS’s temporary files. If you ever chose a backup to restore, a copy of it may still be there.`,
     );
+  } else if (outcome === 'values-unknown' || outcome === 'values-unknown-copies-left') {
+    Alert.alert(
+      'VITA can’t confirm that everything is gone',
+      `VITA deleted every record, photo and setting it could find. But this iPhone’s storage lost track of VITA’s records once, so parts of older ones may still be on it where VITA can’t see them. ${
+        outcome === 'values-unknown'
+          ? 'If you ever chose a backup to restore, check that no copy of it is left either.'
+          : 'iOS also still has a temporary copy of a VITA backup, which can hold health records.'
+      }\n\nBackups you saved are still where you put them.`,
+    );
   } else return false;
   return true;
 }

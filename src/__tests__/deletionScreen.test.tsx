@@ -55,7 +55,9 @@ async function answer(text: string) {
   await settle();
 }
 const last = () => alert.mock.calls[alert.mock.calls.length - 1] as [string, string];
-const stored = async () => Object.fromEntries(await AsyncStorage.multiGet([...(await AsyncStorage.getAllKeys())].sort()));
+/** All but the mark that VITA has kept records here (`lib/backup/installed.ts`). */
+const stored = async () =>
+  Object.fromEntries(await AsyncStorage.multiGet([...(await AsyncStorage.getAllKeys())].filter((key) => key !== 'vita:installed').sort()));
 
 /** The whole app, as iOS starts it. */
 const trees: ReactTestRenderer[] = [];

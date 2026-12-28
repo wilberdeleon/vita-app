@@ -3,6 +3,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256, type BackupFiles, type PhotoFolder } from '../lib/backup';
 import type { OwnedFolder } from '../lib/backup/files';
+import { forgetLost, watchStorage } from '../lib/daily/storage';
 import { setDeletionState, setRestoreUnresolved } from '../lib/daily/writeGate';
 
 type Operation = keyof BackupFiles | 'append';
@@ -16,6 +17,8 @@ export type MemoryFiles = BackupFiles & {
   stray: Map<OwnedFolder, Set<string>>;
   /** The stored request to delete everything. */
   deletion: string | null;
+  /** The stored evidence that VITA has been used here. */
+  installed: string | null;
   /** What VITA finds of backups in iOS's temporary folder. */
   otherCopies: 'none' | 'left' | 'unknown';
   /** What `freeSpace` reports. */
@@ -45,6 +48,7 @@ export function memoryFiles(): MemoryFiles {
     markers: new Map(),
     stray: new Map(),
     deletion: null,
+    installed: null,
     otherCopies: 'none',
     free: null,
     calls,
@@ -211,6 +215,18 @@ export function memoryFiles(): MemoryFiles {
       guard('removeDeletion');
       files.deletion = null;
     },
+    async readInstalled() {
+      guard('readInstalled');
+      return files.installed;
+    },
+    async publishInstalled(text) {
+      guard('publishInstalled');
+      files.installed = text;
+    },
+    async removeInstalled() {
+      guard('removeInstalled');
+      files.installed = null;
+    },
   };
   return files;
 }
@@ -238,4 +254,6 @@ export function breakMultiSet(times = Infinity) {
 export function resetRestoreState() {
   setRestoreUnresolved(false);
   setDeletionState(null);
+  watchStorage(null);
+  forgetLost();
 }

@@ -36,58 +36,89 @@
  * Nor what VITA cannot show to be its own: other keys in the same storage, and
  * backups in iOS's temporary folder, which it only looks for and reports.
  *
- * This removes files and values through iOS. It does not overwrite the storage
- * they were in, and does not reach backups kept elsewhere.
+ * This removes files and values through iOS. It does not reach backups kept
+ * elsewhere.
+ *
+ * ## What it cannot see
+ *
+ * iOS keeps each long value in a file of its own, and does not say when that
+ * file could not be removed. So its content is replaced by blanks first, which
+ * iOS does report. And if the index was ever lost (`installed.ts`), there may
+ * be such files that VITA has no name for. Then it says it cannot be sure.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { forgetSession, onceEverythingPaused, openSession, withEverythingPaused, type Session } from '../daily/safeList';
+import { UnreadableDataError, allKeys, flushIndex, forgetLost, readTexts } from '../daily/storage';
 import { deletionState, onReopen, setDeletionState, setRestoreUnresolved } from '../daily/writeGate';
 import { OWNED_FOLDERS, type BackupFiles } from './files';
+import { evidence, forgetInstalled, watchRecords } from './installed';
 
 /** The whole of it, so a damaged one is never taken for the person's request. */
 const REQUEST = '{"t":"vita-deletion","v":1}';
+/** The same, where long values may be left that VITA cannot see. Said here, as what shows it is deleted too. */
+const REQUEST_UNSURE = '{"t":"vita-deletion","v":1,"lostIndex":true}';
+const isRequest = (text: string | null) => text === REQUEST || text === REQUEST_UNSURE;
 
 /** Every version's values, not only this one's. */
 const OWN_KEYS = 'vita:';
-const CHECK = `${OWN_KEYS}deletion-check`;
+/** Long enough that iOS puts it in the same file as the value it replaces. */
+const BLANK = ' '.repeat(1025);
 
 /**
  * The first three: everything VITA keeps is seen to be gone. They differ in
- * temporary copies of a backup that iOS made and VITA does not own.
+ * temporary copies of a backup that iOS made and VITA does not own. The next
+ * two: everything it can find is.
  *
  * `deleted`: VITA looked, and there is none.
  * `copies-left`: there is one. It was left, as it may not be VITA's.
  * `copies-unknown`: VITA could not look.
+ * `values-unknown`: the index was lost once, so older values may be left unseen.
+ * `values-unknown-copies-left`: that, and there is a copy.
  *
  * `unchanged`: it did not begin, and nothing was deleted.
  * `unresolved`: some of it may be gone. Nothing can be recorded until it is finished.
  */
-export type DeletionOutcome = 'deleted' | 'copies-left' | 'copies-unknown' | 'unchanged' | 'unresolved';
+export type DeletionOutcome =
+  | 'deleted'
+  | 'copies-left'
+  | 'copies-unknown'
+  | 'values-unknown'
+  | 'values-unknown-copies-left'
+  | 'unchanged'
+  | 'unresolved';
 
-const ownKeys = async () => (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(OWN_KEYS));
+const ownKeys = async (list = AsyncStorage.getAllKeys) => (await list()).filter((key) => key.startsWith(OWN_KEYS));
 
 /**
  * Rejects unless every value of VITA's is gone from the phone, and not only
  * from memory. Never clears the whole storage, even when nothing else is
  * listed: something else may be stored there a moment later.
  */
-async function clearStored(): Promise<void> {
-  const keys = await ownKeys();
+async function clearStored(files: BackupFiles): Promise<void> {
+  const { unread } = await evidence(files);
+  // Those that could not be read too: their files are still there, under the same names.
+  const keys = [...new Set([...(await ownKeys(allKeys)), ...unread])];
+  const values = await readTexts(keys).catch((error: unknown) => {
+    // Which ones is not known, so all of them are replaced.
+    if (error instanceof UnreadableDataError) return new Map<string, string>();
+    throw error;
+  });
+  const long = keys.filter((key) => (values.get(key)?.length ?? BLANK.length) >= BLANK.length);
+  if (long.length > 0) await AsyncStorage.multiSet(long.map((key) => [key, BLANK]));
   // It can report failure and have worked, or the reverse. What follows finds out.
   if (keys.length > 0) await AsyncStorage.multiRemove(keys).catch(() => undefined);
   if ((await ownKeys()).length > 0) throw new Error('Some values are still stored.');
   // iOS answers from memory, so a list without them does not prove the index
   // on disk has let them go. Storing something writes that index again.
-  await AsyncStorage.setItem(CHECK, '1');
-  await AsyncStorage.removeItem(CHECK);
+  await flushIndex();
   if ((await ownKeys()).length > 0) throw new Error('Some values are still stored.');
 }
 
 /** Deletes all of it, then looks. Resolves whether it is all gone; never rejects. */
 async function erase(files: BackupFiles): Promise<boolean> {
   for (const folder of OWNED_FOLDERS) await files.clearOwned(folder).catch(() => undefined);
-  let gone = await clearStored().then(
+  let gone = await clearStored(files).then(
     () => true,
     () => false,
   );
@@ -96,21 +127,30 @@ async function erase(files: BackupFiles): Promise<boolean> {
 }
 
 const AFTERWARDS = { none: 'deleted', left: 'copies-left', unknown: 'copies-unknown' } as const;
+const UNSURE = { none: 'values-unknown', left: 'values-unknown-copies-left', unknown: 'values-unknown' } as const;
 
-async function finish(files: BackupFiles): Promise<DeletionOutcome> {
+async function finish(files: BackupFiles, unsure: boolean): Promise<DeletionOutcome> {
   setDeletionState('running');
-  if (await erase(files)) {
+  const gone =
+    (await erase(files)) &&
+    (await forgetInstalled(files, unsure).then(
+      () => true,
+      () => false,
+    ));
+  if (gone) {
     const copies = await files.otherBackupCopies().catch(() => 'unknown' as const);
     await files.removeDeletion().catch(() => undefined);
     // While it is there, a later launch would delete whatever was recorded since.
     if ((await files.readDeletion().catch(() => REQUEST)) === null) {
       // Everything opened until now, or asked for until now, ends here.
       forgetSession();
+      forgetLost();
+      watchRecords(files, false);
       onReopen(() => {
         setRestoreUnresolved(false);
         setDeletionState(null);
       });
-      return AFTERWARDS[copies];
+      return (unsure ? UNSURE : AFTERWARDS)[copies];
     }
   }
   setDeletionState('unfinished');
@@ -118,21 +158,22 @@ async function finish(files: BackupFiles): Promise<DeletionOutcome> {
 }
 
 /**
- * Stores the person's request. `false` if it is not there, so nothing may be
- * deleted; `null` if that cannot be told.
+ * Stores the person's request, and returns it. `false` if it is not there, so
+ * nothing may be deleted; `null` if that cannot be told.
  */
-async function request(files: BackupFiles): Promise<boolean | null> {
+async function request(files: BackupFiles): Promise<string | false | null> {
   const before = deletionState();
   let stored: string | null;
   try {
     stored = await files.readDeletion();
-    if (stored === REQUEST) return true;
-    await files.publishDeletion(REQUEST).catch(() => undefined);
+    if (stored !== null && isRequest(stored)) return stored;
+    const { lostIndex } = await evidence(files).catch(() => ({ lostIndex: true }));
+    await files.publishDeletion(lostIndex ? REQUEST_UNSURE : REQUEST).catch(() => undefined);
     stored = await files.readDeletion();
   } catch {
     stored = 'unknown';
   }
-  if (stored === REQUEST) return true;
+  if (stored !== null && isRequest(stored)) return stored;
   // One that may belong to a deletion already under way is not taken back.
   if (before !== null) return null;
   // Even when it is not there, a half-written one may be.
@@ -153,7 +194,7 @@ export function deleteEverything(files: BackupFiles, asked: Session = openSessio
   return withEverythingPaused(async () => {
     asked.check();
     const stored = await request(files);
-    if (stored) return finish(files);
+    if (stored) return finish(files, stored === REQUEST_UNSURE);
     if (stored === false) return 'unchanged';
     // A later launch may find the request and act on it, so nothing may be recorded until that is known.
     if (deletionState() === null) setDeletionState('unfinished');
@@ -179,7 +220,7 @@ export function resumeDeletion(files: BackupFiles): Promise<DeletionOutcome | 'u
       setDeletionState('unknown');
       return 'unknown';
     }
-    if (text === REQUEST) return finish(files);
+    if (isRequest(text)) return finish(files, text === REQUEST_UNSURE);
     if (text === null) onReopen(() => setDeletionState(null));
     else setDeletionState('unclear');
     return text === null ? null : 'unclear';
