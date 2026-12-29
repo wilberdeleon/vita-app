@@ -69,9 +69,8 @@ function List({ items }: { items: string[] }) {
   );
 }
 
-/** What deleting everything means, then the button that asks. */
-export function DeleteEverything({ files = deviceBackupFiles, onBackUp }: { files?: BackupFiles; onBackUp: () => void }) {
-  const { surfaces } = useTheme();
+/** Asks, and deletes everything only once that is confirmed. `message` says why it could not begin. */
+export function useDeleteEverything(files: BackupFiles) {
   const session = useSession();
   /** Set at once, unlike `busy`: two presses can come before the screen is drawn again. */
   const trying = useRef(false);
@@ -110,7 +109,13 @@ export function DeleteEverything({ files = deviceBackupFiles, onBackUp }: { file
         { text: 'Delete Everything', style: 'destructive', onPress: () => void run() },
       ],
     );
+  return { busy, message, confirm };
+}
 
+/** What deleting everything means, then the button that asks. */
+export function DeleteEverything({ files = deviceBackupFiles, onBackUp }: { files?: BackupFiles; onBackUp: () => void }) {
+  const { surfaces } = useTheme();
+  const { busy, message, confirm } = useDeleteEverything(files);
   return (
     <>
       <SectionHeader title="What will be deleted" />

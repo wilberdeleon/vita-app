@@ -54,7 +54,7 @@ function RootStack() {
  * were kept here are missing. The person is told. Until each is settled,
  * nothing renders but its own screen.
  */
-function useUnfinishedBusiness(deleting: boolean, unresolved: boolean) {
+function useUnfinishedBusiness(deleting: boolean, unresolved: boolean, generation: number) {
   const [checked, setChecked] = useState(false);
   const [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -84,6 +84,8 @@ function useUnfinishedBusiness(deleting: boolean, unresolved: boolean) {
   useEffect(() => {
     if (mayLook) void findRecords(deviceBackupFiles).then(setRecords);
   }, [mayLook]);
+  // Everything may have been deleted from the screen that said what was found, so that is no longer so.
+  useEffect(() => setRecords((found) => (found === 'here' ? found : null)), [generation]);
   return { settled, records, setRecords };
 }
 
@@ -94,7 +96,7 @@ export default function RootLayout() {
   // A change the app closed in the middle of is put right as its records load; say so.
   useEffect(() => onSettled((message) => Alert.alert("An earlier change didn't finish", message)), []);
   const deletion = useDeletionState();
-  const { settled, records, setRecords } = useUnfinishedBusiness(deletion !== null, unresolved);
+  const { settled, records, setRecords } = useUnfinishedBusiness(deletion !== null, unresolved, generation);
   if (deletion) {
     return (
       <ThemeProvider key={generation}>

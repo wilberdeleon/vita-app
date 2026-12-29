@@ -3,8 +3,9 @@ import { Alert, StyleSheet, Text } from 'react-native';
 import { Button, Screen } from '../../components/ui';
 import { deviceBackupFiles, findRecords, openWithoutRecords, type BackupFiles, type RecordsState } from '../../lib/backup';
 import { useSession } from '../../lib/daily';
-import { spacing, typography } from '../../theme/tokens';
+import { palette, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeProvider';
+import { useDeleteEverything } from './DeleteEverything';
 
 type Props = {
   state: Exclude<RecordsState, 'here'>;
@@ -16,25 +17,30 @@ type Props = {
 /**
  * Shown in place of the whole app when records were kept on this iPhone and
  * cannot be found, or VITA cannot look. Nothing is mounted behind it, because
- * the first thing saved could destroy what might still be repaired.
+ * the first thing saved could destroy what might still be repaired. Damage can
+ * be for good, so everything can be deleted from here too, by the same means as
+ * in Settings. Once that begins, its own screen stands in for this one.
  */
 export function MissingRecords({ state, onLooked, files = deviceBackupFiles }: Props) {
   const { surfaces } = useTheme();
   const session = useSession();
-  /** Set at once, unlike `busy`: two presses can come before the screen is drawn again. */
+  /** Set at once, unlike `looking`: two presses can come before the screen is drawn again. */
   const trying = useRef(false);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [looking, setLooking] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const deletion = useDeleteEverything(files);
+  const busy = looking || deletion.busy;
+  const message = failed ?? deletion.message;
 
   const look = async (task: () => Promise<RecordsState>) => {
     if (trying.current) return;
     trying.current = true;
-    setBusy(true);
-    setMessage(null);
+    setLooking(true);
+    setFailed(null);
     const found = await task().catch(() => 'unknown' as const);
     trying.current = false;
-    setBusy(false);
-    if (found !== 'here') setMessage('That didn’t work. VITA has changed none of your records.');
+    setLooking(false);
+    if (found !== 'here') setFailed('That didn’t work. VITA has changed none of your records.');
     onLooked(found);
   };
   const confirm = () =>
@@ -78,6 +84,22 @@ export function MissingRecords({ state, onLooked, files = deviceBackupFiles }: P
       ) : null}
       <Button label={missing ? 'Check Again' : 'Try Again'} variant="neutral" disabled={busy} onPress={() => void look(() => findRecords(files))} />
       {missing ? <Button label="Open Without Them" variant="outline" disabled={busy} onPress={confirm} /> : null}
+      <Text style={[styles.body, body]}>
+        If nothing else helps, you can delete everything and start over. That includes any records that are still on this
+        iPhone. Backups you saved outside VITA stay where they are, and you can restore one afterwards.
+      </Text>
+      <Button
+        label="Delete Everything"
+        variant="soft"
+        color={palette.fat}
+        disabled={busy}
+        onPress={() => {
+          // Not while VITA looks: it may be about to find them.
+          if (trying.current) return;
+          setFailed(null);
+          deletion.confirm();
+        }}
+      />
     </Screen>
   );
 }

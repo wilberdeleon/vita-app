@@ -813,3 +813,152 @@ describe('restoring onto a new phone', () => {
     expect(leftOnDisk()).toBe('');
   });
 });
+
+describe('from the screen that stands in for the app when storage is damaged, everything can be deleted', () => {
+  const OTHER = 'x'.repeat(2000);
+  const find = (tree: ReactTestRenderer, label: string) =>
+    tree.root.findAll((node) => typeof node.props.onPress === 'function' && node.props.label === label);
+  const everything = () =>
+    JSON.stringify([
+      native.disk.index,
+      [...native.disk.files],
+      files.installed,
+      files.deletion,
+      [...files.writes],
+      [...files.backups],
+      [...(files.folders.get('photos') ?? [])],
+    ]);
+  const cut = () => void (files.installed = files.installed!.slice(0, -9));
+  const DAMAGE: Record<string, () => void> = {
+    'the evidence is damaged': cut,
+    'what was kept before a change is damaged': () => void files.writes.set('aaaaaaaaaaaaaaaaaaaa', '{"t":"vita-write","v":2'),
+    'the index is damaged': () => void (native.disk.index = '{'),
+  };
+  /** Something of everything, and then the damage. */
+  async function damaged(harm: () => void = cut) {
+    await used();
+    await AsyncStorage.setItem('someone-else', OTHER);
+    files.folders.set('photos', new Map([['j1/a.jpg', image(1)]]));
+    files.backups.set('memory://saved', 'a backup the person saved');
+    harm();
+    alert.mockClear();
+    const tree = await open();
+    expect(app()).toBeNull();
+    return tree;
+  }
+  const againLabel = (tree: ReactTestRenderer) => (find(tree, 'Try Again').length > 0 ? 'Try Again' : 'Check Again');
+  /** All of VITA's is gone, all that is not VITA's is there, and VITA can be used. */
+  async function gone({ named = true } = {}) {
+    if (named) expect([...native.disk.files].filter(([key]) => key !== 'someone-else').map(([, text]) => text).join('').trim()).toBe('');
+    expect(files.folders.size + files.writes.size).toBe(0);
+    expect([files.deletion, deletionState()]).toEqual([null, null]);
+    expect(files.backups.get('memory://saved')).toBe('a backup the person saved');
+    expect(app()!.water.entries).toEqual([]);
+    expect(await add(drink('new'))).toBe(true);
+    await open();
+    expect(app()!.water.entries.map(({ id }) => id)).toEqual(['new']);
+  }
+
+  for (const [what, harm] of Object.entries(DAMAGE)) {
+    it(`${what}: Cancel changes nothing, and confirming deletes it all without calling that certain`, async () => {
+      const tree = await damaged(harm);
+      const before = everything();
+      expect(find(tree, againLabel(tree)).length).toBeGreaterThan(0);
+      await press(tree, 'Delete Everything');
+      const [title, text, choices] = alert.mock.calls[0] as [string, string, { text: string; style: string }[]];
+      expect(title).toBe('Delete everything in VITA?');
+      expect(text).toMatch(/can’t be undone/);
+      expect(choices.map((choice) => [choice.text, choice.style])).toEqual([['Cancel', 'cancel'], ['Delete Everything', 'destructive']]);
+      expect(everything()).toBe(before);
+      await answer('Cancel');
+      expect(everything()).toBe(before);
+      expect(app()).toBeNull();
+      await press(tree, againLabel(tree));
+      expect(everything()).toBe(before);
+
+      await press(tree, 'Delete Everything');
+      await answer('Delete Everything');
+      expect(titles().slice(-1)).toEqual(['VITA can’t confirm that everything is gone']);
+      expect(titles()).not.toContain('Everything was deleted');
+      const indexed = what !== 'the index is damaged';
+      // Without an index, what else is there cannot be named by anyone.
+      if (indexed) expect(await AsyncStorage.getItem('someone-else')).toBe(OTHER);
+      expect(native.disk.files.get('someone-else')).toBe(OTHER);
+      await gone({ named: indexed });
+    });
+  }
+
+  it('Try Again still opens VITA with everything there, once the file is whole', async () => {
+    let whole = '';
+    const tree = await damaged(() => {
+      whole = files.installed!;
+      cut();
+    });
+    await press(tree, 'Delete Everything');
+    await answer('Cancel');
+    files.installed = whole;
+    await press(tree, 'Try Again');
+    expect(app()!.water.entries).toHaveLength(12);
+  });
+
+  it('a file that iOS can no longer read as text does not stand in the way', async () => {
+    const read = files.readInstalled;
+    // As `File.text()` does with bytes that are not text, until the file is replaced.
+    files.readInstalled = async () => {
+      const text = await read.call(files);
+      if (text === 'not text') throw new Error('The file couldn’t be opened.');
+      return text;
+    };
+    try {
+      const tree = await damaged(() => void (files.installed = 'not text'));
+      await press(tree, 'Delete Everything');
+      await answer('Delete Everything');
+      expect(titles().slice(-1)).toEqual(['VITA can’t confirm that everything is gone']);
+      await gone();
+    } finally {
+      files.readInstalled = read;
+    }
+  });
+
+  it('nothing is deleted when the request cannot be stored, and the screen stays', async () => {
+    const tree = await damaged();
+    const before = everything();
+    files.fail('publishDeletion');
+    await press(tree, 'Delete Everything');
+    await answer('Delete Everything');
+    expect(words(tree)).toMatch(/Nothing was deleted, and you can try again/);
+    expect(everything()).toBe(before);
+    works('publishDeletion');
+    await press(tree, 'Delete Everything');
+    await answer('Delete Everything');
+    await gone();
+  });
+
+  it('nothing can be asked for while VITA is looking', async () => {
+    const tree = await damaged();
+    const asking = find(tree, 'Delete Everything')[0].props as { onPress: () => void };
+    await act(async () => {
+      find(tree, 'Try Again')[0].props.onPress();
+      asking.onPress();
+    });
+    await settle();
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  for (const step of ['clearOwned', 'ownedLeft', 'publishInstalled', 'removeDeletion'] as const) {
+    it.each(['Try Again', 'the next launch'])(`stopped at ${step}, it is finished by %s, and VITA then opens`, async (how) => {
+      const tree = await damaged();
+      files.fail(step);
+      await press(tree, 'Delete Everything');
+      await answer('Delete Everything');
+      expect(words(tree)).toContain('Deleting isn’t finished');
+      expect(titles()).toEqual(['Delete everything in VITA?']);
+      expect(app()).toBeNull();
+      works(step);
+      if (how === 'Try Again') await press(tree, 'Try Again');
+      else await open();
+      expect(titles().slice(-1)).toEqual(['VITA can’t confirm that everything is gone']);
+      await gone();
+    });
+  }
+});
