@@ -308,18 +308,18 @@ describe('H2-D: deleting everything after a change that left a long note', () =>
   });
 });
 
-describe('H3-A: the JavaScript starts again before it hears that a long value could not be written', () => {
-  /** iOS fails the write and keeps the new value in memory; nobody hears of it. */
-  async function cutOff(change: (rows: Row[]) => Row[], fails = true) {
-    const app = await used();
-    native.faults.writeFile = (key) => fails && key === TODAY;
-    native.faults.unheard = (key) => key === TODAY;
-    void save(app, TODAY, change);
-    await quiet();
-    native.faults.unheard = () => false;
-  }
-  const without0 = (rows: Row[]) => rows.filter(({ id }) => id !== 'w0');
+/** iOS fails the write and keeps the new value in memory; nobody hears of it. */
+async function cutOff(change: (rows: Row[]) => Row[], fails = true) {
+  const app = await used();
+  native.faults.writeFile = (key) => fails && key === TODAY;
+  native.faults.unheard = (key) => key === TODAY;
+  void save(app, TODAY, change);
+  await quiet();
+  native.faults.unheard = () => false;
+}
+const without0 = (rows: Row[]) => rows.filter(({ id }) => id !== 'w0');
 
+describe('H3-A: the JavaScript starts again before it hears that a long value could not be written', () => {
   it.each([
     ['a deletion', without0],
     ['an addition', (rows: Row[]) => [...rows, row('rejected')]],
@@ -473,5 +473,188 @@ describe('H3-A: the JavaScript starts again before it hears that a long value co
     const expected = last.restore === 'restored' ? ids(MANY) : [...ids(MANY), 'since'];
     expect(ids(stored(TODAY))).toEqual(expected);
     expect(ids(await list(await launch(), TODAY).load())).toEqual(expected);
+  });
+});
+
+describe('H3-B: what was kept before a change is itself damaged', () => {
+  /** iOS stored the change, and nobody heard of it: writing back what was kept would change what is stored. */
+  const interrupted = async () => {
+    await cutOff(without0, false);
+    expect(ids(stored(TODAY))).toEqual(ids(MANY.slice(1)));
+    return [...files.writes][0];
+  };
+  const disk = () => JSON.stringify([native.disk.index, [...native.disk.files]]);
+  /** Nothing opens, and neither the records nor what was kept is touched, however often it is tried. */
+  async function refuses() {
+    const [before, kept] = [disk(), [...files.writes]];
+    for (const start of ['reload', 'restart'] as const) {
+      const app = await launch(start);
+      expect(disk()).toBe(before);
+      expect(app.found).toBe('unknown');
+      expect(await app.backup.findRecords(files)).toBe('unknown');
+      expect(disk()).toBe(before);
+      expect([...files.writes]).toEqual(kept);
+    }
+  }
+  /** As the reviewed development version wrote it, with nothing to check it by. */
+  const older = (key: string, before: string | null) => JSON.stringify({ t: 'vita-write', v: 1, key, before });
+  const json = (rows: Row[]) => JSON.stringify(rows);
+  const edit = (text: string, change: Record<string, unknown>) => JSON.stringify({ ...(JSON.parse(text) as object), ...change });
+
+  const damage: Record<string, (text: string) => string> = {
+    'one letter of a record is different': (text) => text.replace('private w1 ', 'private w9 '),
+    'some records are gone from it': (text) => edit(text, { before: json(MANY.slice(3)) }),
+    'it says that nothing was there': (text) => edit(text, { before: null }),
+    'it names another list': (text) => text.replace(TODAY, PAST),
+    'it names a list that never was': (text) => text.replace(TODAY, 'vita:v1:water:log:2026-12-29'),
+    'it is another operation’s': (text) => edit(text, { id: 'aaaaaaaaaaaaaaaaaaaa' }),
+    'it has no operation': (text) => edit(text, { id: undefined }),
+    'its version is a later one': (text) => edit(text, { v: 3 }),
+    'its version is no number': (text) => edit(text, { v: '2' }),
+    'it says it is from before there was a checksum': (text) => edit(text, { v: 1 }),
+    'its checksum is different': (text) => text.replace(/"h":"./, '"h":"x'),
+    'its checksum is missing': (text) => edit(text, { h: undefined }),
+    'it says something more': (text) => edit(text, { more: true }),
+    'it is cut short': (text) => text.slice(0, -4),
+    'it is empty': () => '',
+  };
+  it.each(Object.keys(damage))('%s: it is not used, and nothing is changed', async (how) => {
+    const [id, whole] = await interrupted();
+    const damaged = damage[how](whole);
+    expect(damaged).not.toBe(whole);
+    files.writes.set(id, damaged);
+    await refuses();
+    // Whole again, it still does what it is for.
+    files.writes.set(id, whole);
+    expect((await launch()).found).toBe('here');
+    expect(ids(stored(TODAY))).toEqual(ids(MANY));
+    expect(ids(stored(PAST))).toEqual(['small']);
+    expect(files.writes.size).toBe(0);
+  });
+
+  it.each(['bbbbbbbbbbbbbbbbbbbb', 'not an operation'])('in a file named “%s” it is not used', async (name) => {
+    const [id, whole] = await interrupted();
+    files.writes.delete(id);
+    files.writes.set(name, whole);
+    await refuses();
+  });
+
+  it('the checksum covers the version, the operation, the name of the list and what it held', async () => {
+    const [id, whole] = await interrupted();
+    const { asciiJson, sha256 } = jest.requireActual('../lib/backup/format') as typeof import('../lib/backup/format');
+    const before = json(MANY);
+    const signed = (own: string, covered: unknown[]) =>
+      JSON.stringify({ t: 'vita-write', v: 2, id: own, key: TODAY, before, h: sha256(asciiJson(covered)) });
+    expect(whole).toBe(signed(id, ['vita-write', 2, id, TODAY, before]));
+    for (const less of [[2, id, TODAY, before], ['vita-write', id, TODAY, before], ['vita-write', 2, TODAY, before], ['vita-write', 2, id, before], ['vita-write', 2, id, TODAY]]) {
+      files.writes = new Map([[id, signed(id, less)]]);
+      await refuses();
+    }
+    // Consistent in itself, under a name VITA never gives one.
+    files.writes = new Map([['Not One', signed('Not One', ['vita-write', 2, 'Not One', TODAY, before])]]);
+    await refuses();
+  });
+
+  /** A copy VITA itself makes, of any list. */
+  async function copyOf(key: string, rows: Row[], change: (rows: Row[]) => Row[]) {
+    const mine = [native, files] as const;
+    native.uninstall();
+    native = installNativeStorage();
+    files = memoryFiles();
+    const app = await launch();
+    await save(app, key, () => rows);
+    native.faults.unheard = (each) => each === key;
+    void save(app, key, change);
+    await quiet();
+    const copy = [...files.writes][0];
+    native.uninstall();
+    [native, files] = mine;
+    return copy;
+  }
+
+  it.each([true, false])('all of them are checked before any is used (the damaged one last: %s)', async (after) => {
+    // `copyOf` leaves another phone's storage installed, so it goes first.
+    const [other, text] = await copyOf(PAST, MANY, without0);
+    native = installNativeStorage();
+    const [id, whole] = await interrupted();
+    const damaged = [other, text.replace('private w1 ', 'private w9 ')] as const;
+    files.writes = new Map(after ? [[id, whole], damaged] : [damaged, [id, whole]]);
+    await refuses();
+  });
+
+  it('two that say different things about one list are both refused, and both kept', async () => {
+    const [other, text] = await copyOf(TODAY, MANY.slice(4), without0);
+    native = installNativeStorage();
+    const [id, whole] = await interrupted();
+    files.writes = new Map([[id, whole], [other, text]]);
+    await refuses();
+  });
+
+  it('two that say the same are used, and neither is left', async () => {
+    const [other, text] = await copyOf(TODAY, MANY, without0);
+    native = installNativeStorage();
+    const [id, whole] = await interrupted();
+    files.writes = new Map([[id, whole], [other, text]]);
+    const app = await launch('reload');
+    expect(app.found).toBe('here');
+    expect(ids(stored(TODAY))).toEqual(ids(MANY));
+    expect(files.writes.size).toBe(0);
+    expect(await save(app, TODAY, (rows) => [...rows, row('new')])).toBe(true);
+    expect(files.writes.size).toBe(0);
+  });
+
+  it('a whole one is used exactly as it was, whatever characters are in it', async () => {
+    const app = await launch();
+    const odd = [...MANY, { id: 'odd', text: 'café 水 💧 "\\\n\u2028 \ud83d end' }];
+    await save(app, TODAY, () => odd);
+    const before = native.disk.files.get(TODAY);
+    native.faults.unheard = (key) => key === TODAY;
+    void save(app, TODAY, without0);
+    await quiet();
+    native.faults.unheard = () => false;
+    expect((await launch('reload')).found).toBe('here');
+    expect(native.disk.files.get(TODAY)).toBe(before);
+    expect(files.writes.size).toBe(0);
+  });
+
+  describe('left by an earlier development version, which could not be checked', () => {
+    it('it is not used where the phone says something else, and is kept', async () => {
+      const [id] = await interrupted();
+      files.writes.set(id, older(TODAY, json(MANY)));
+      await refuses();
+    });
+
+    it.each(['damaged so that it still looks whole', 'about a list that is not there'])('nor when it is %s', async (how) => {
+      const [id] = await interrupted();
+      files.writes.set(id, how.startsWith('damaged') ? older(PAST, json(MANY)) : older('vita:v1:water:log:2026-12-29', json(MANY)));
+      await refuses();
+    });
+
+    it('where the phone says the same, VITA opens and nothing is different', async () => {
+      await cutOff(without0);
+      native.faults.writeFile = () => false;
+      files.writes = new Map([[[...files.writes.keys()][0], older(TODAY, json(MANY))]]);
+      // iOS still answers with what it could not store, so that is not yet so.
+      expect((await launch('reload')).found).toBe('unknown');
+      expect(ids(stored(TODAY))).toEqual(ids(MANY));
+      expect(files.writes.size).toBe(1);
+      expect((await launch('restart')).found).toBe('here');
+      expect(ids(stored(TODAY))).toEqual(ids(MANY));
+      expect(files.writes.size).toBe(0);
+    });
+  });
+
+  it.each(['damaged', 'older', 'unreadable'])('deleting everything takes one that is %s too, and does not call that certain', async (how) => {
+    const [id, whole] = await interrupted();
+    if (how === 'damaged') files.writes.set(id, whole.replace('private w1 ', 'private w9 '));
+    if (how === 'older') files.writes.set(id, older(TODAY, json(MANY)));
+    if (how === 'unreadable') files.fail('readWrite');
+    native.faults.removeFile = () => true;
+    files.deletion = '{"t":"vita-deletion","v":1}';
+    const app = await launch();
+    expect(app.deletion).toBe('values-unknown');
+    expect(readable()).toEqual([]);
+    expect(files.writes.size).toBe(0);
+    expect(app.found).toBe('here');
   });
 });

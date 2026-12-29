@@ -23,6 +23,11 @@
  * what the value held is kept in a file of its own until the change is
  * confirmed, and put back at the next launch if it never was. **These files do
  * hold records**, for as long as a save takes.
+ *
+ * Putting one back replaces a list, so a damaged one could do harm. Each has a
+ * checksum over all it says, and **all of them are checked before any is
+ * used.** If one is not exactly as VITA wrote it, or two say different things
+ * about one value, VITA does not open, and changes neither them nor a record.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -30,8 +35,8 @@ import { onceEverythingPaused, openSession, type Session } from '../daily/safeLi
 import { allKeys, forgetLost, lockLost, readText, resumeDoubted, resumeKept, watchStorage } from '../daily/storage';
 import { guardWrite } from '../daily/writeGate';
 import { isRecord } from '../daily/guards';
-import { newOperationId, type BackupFiles } from './files';
-import { isBackedUpKey } from './format';
+import { OPERATION_ID, newOperationId, type BackupFiles } from './files';
+import { asciiJson, isBackedUpKey, sha256 } from './format';
 
 /** Outside `vita:v1:`, so no backup holds it and no restore removes it. */
 export const MARK = 'vita:installed';
@@ -62,14 +67,14 @@ const NEW: Evidence = { installed: false, lostIndex: false, unread: [], doubted:
 
 /** Only VITA writes these files, so what is not as it writes them is damaged, and says nothing for certain. */
 class DamagedError extends Error {}
-function contents(text: string, type: string): Record<string, unknown> {
+function contents(text: string, type: string, versions: readonly unknown[] = [1]): Record<string, unknown> {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
     throw new DamagedError();
   }
-  if (!isRecord(value) || value.t !== type || value.v !== 1) throw new DamagedError();
+  if (!isRecord(value) || value.t !== type || !versions.includes(value.v)) throw new DamagedError();
   return value;
 }
 function parse(text: string): Evidence {
@@ -137,14 +142,43 @@ export async function noteReplaced(files: BackupFiles, keys: Iterable<string>): 
   await change(files, ({ unread, doubted, restoring }) => ({ restoring: [...new Set([...restoring, ...unread, ...doubted, ...all])] }));
 }
 
-/** What each value held whose change was never confirmed. Throws if that cannot be told for all of them. */
-async function keptValues(files: BackupFiles): Promise<Map<string, string | null>> {
-  const kept = new Map<string, string | null>();
-  for (const id of await files.keptWrites()) {
-    const { key, before } = contents(await files.readWrite(id), 'vita-write');
-    if (typeof key !== 'string' || !isBackedUpKey(key) || (before !== null && typeof before !== 'string')) throw new DamagedError();
-    kept.set(key, before);
+const WRITE = 'vita-write';
+/** What a value held before a change. The checksum is over everything else in it. */
+const writeText = (id: string, key: string, before: string | null) =>
+  JSON.stringify({ t: WRITE, v: 2, id, key, before, h: sha256(asciiJson([WRITE, 2, id, key, before])) });
+
+type KeptWrite = { key: string; before: string | null; checked: boolean };
+/** Throws unless it is, to the letter, as VITA writes it. `checked`: not from a development version that wrote no checksum. */
+function parseWrite(id: string, text: string): KeptWrite {
+  const { v, key, before } = contents(text, WRITE, [1, 2]);
+  if (!OPERATION_ID.test(id) || typeof key !== 'string' || !isBackedUpKey(key) || (before !== null && typeof before !== 'string')) {
+    throw new DamagedError();
   }
+  const checked = v === 2;
+  if (text !== (checked ? writeText(id, key, before) : JSON.stringify({ t: WRITE, v, key, before }))) throw new DamagedError();
+  return { key, before, checked };
+}
+
+type Kept = {
+  /** What each value held whose change was never confirmed. */
+  values: Map<string, string | null>;
+  /** The files that say so. */
+  ids: Map<string, string[]>;
+};
+/** Changes nothing. Throws unless every one of them can be relied on. */
+async function keptValues(files: BackupFiles): Promise<Kept> {
+  const kept: Kept = { values: new Map(), ids: new Map() };
+  const unchecked: KeptWrite[] = [];
+  for (const id of await files.keptWrites()) {
+    const write = parseWrite(id, await files.readWrite(id));
+    const { key, before } = write;
+    if (kept.values.has(key) && kept.values.get(key) !== before) throw new DamagedError();
+    kept.values.set(key, before);
+    kept.ids.set(key, [...(kept.ids.get(key) ?? []), id]);
+    if (!write.checked) unchecked.push(write);
+  }
+  // One without a checksum counts only where the phone says the same, spaces VITA adds at the end aside.
+  for (const { key, before } of unchecked) if ((await readText(key))?.trimEnd() !== before?.trimEnd()) throw new DamagedError();
   return kept;
 }
 
@@ -152,10 +186,12 @@ async function keptValues(files: BackupFiles): Promise<Map<string, string | null
  * Before anything is deleted, each time that is tried: moves every name that
  * will be needed to the evidence file, which goes last. A damaged one is
  * replaced by what can be made out of it, as the person asked for all of this
- * to go. Resolves whether values may be left that nothing names.
+ * to go. One that cannot even be read counts as damaged: iOS never reads text
+ * with a broken character, so waiting for it could leave VITA unusable for
+ * good. Resolves whether values may be left that nothing names.
  */
 export async function prepareDeletion(files: BackupFiles): Promise<boolean> {
-  const text = (await files.readInstalled()) ?? textOf(NEW);
+  const text = (await files.readInstalled().catch(() => '')) ?? textOf(NEW);
   let lost = false;
   // A restore begun by an earlier version may have named what it replaced only here.
   const journal = await files.readJournal().catch(() => {
@@ -164,9 +200,11 @@ export async function prepareDeletion(files: BackupFiles): Promise<boolean> {
   });
   const known = namesIn(journal ?? '');
   for (const id of await files.keptWrites()) {
-    const text = await files.readWrite(id);
+    const text = await files.readWrite(id).catch(() => '');
     try {
-      known.push(...names([contents(text, 'vita-write').key]));
+      const { key, checked } = parseWrite(id, text);
+      known.push(key);
+      if (!checked) lost = true;
     } catch {
       known.push(...namesIn(text));
       lost = true;
@@ -192,16 +230,9 @@ export async function indexLost(files: BackupFiles): Promise<boolean> {
 export const noteMissing = (files: BackupFiles) => change(files, () => ({ installed: true, lostIndex: true }));
 export const anyStored = async () => (await marked()) || (await allKeys()).some(isBackedUpKey);
 
-const writesOf = async (files: BackupFiles, key: string) => {
-  const ids: string[] = [];
-  for (const id of await files.keptWrites()) if (contents(await files.readWrite(id), 'vita-write').key === key) ids.push(id);
-  return ids;
-};
-
-/** From now on, notices the first record that is stored, and any that cannot be read. */
-export function watchRecords(files: BackupFiles, noted: boolean) {
+/** From now on, notices the first record that is stored, and any that cannot be read. `kept`: the files found at launch, by key. */
+export function watchRecords(files: BackupFiles, noted: boolean, kept = new Map<string, string[]>()) {
   let done = noted;
-  const kept = new Map<string, string[]>();
   watchStorage({
     lost: (keys) =>
       change(files, (now) => ({ unread: [...new Set([...now.unread, ...keys])].filter(isBackedUpKey) })).then(
@@ -212,12 +243,10 @@ export function watchRecords(files: BackupFiles, noted: boolean) {
       if (!isBackedUpKey(key)) return;
       const id = newOperationId();
       kept.set(key, [...(kept.get(key) ?? []), id]);
-      await files.keepWrite(id, JSON.stringify({ t: 'vita-write', v: 1, key, before }));
+      await files.keepWrite(id, writeText(id, key, before));
     },
     release: async (key) => {
-      // One found at launch has no id here yet.
-      const ids = kept.get(key) ?? (await writesOf(files, key));
-      for (const id of ids) await files.dropWrite(id);
+      for (const id of kept.get(key) ?? []) await files.dropWrite(id);
       kept.delete(key);
     },
     stored: () => {
@@ -242,9 +271,9 @@ async function look(files: BackupFiles): Promise<RecordsState> {
   // VITA never keeps a photo without a record, so before this file existed they were evidence too.
   if (!any && (installed || (await files.list('photos')).length > 0)) return 'missing';
   const kept = await keptValues(files);
-  watchRecords(files, any);
+  watchRecords(files, any, kept.ids);
   // Before any value is read: what iOS answers about these may never have been stored.
-  await resumeKept(kept);
+  await resumeKept(kept.values);
   if ((await files.keptWrites().catch(() => null))?.length === 0) await files.clearOwned('writes').catch(() => undefined);
   if (unread.length > 0) {
     const still: string[] = [];
