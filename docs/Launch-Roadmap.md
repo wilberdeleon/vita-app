@@ -5,7 +5,7 @@ The only plan. It replaces the Sprint 0–9 roadmap. Each phase needs its own au
 | Phase | Outcome | Status |
 |---|---|---|
 | 1. Foundation reset | Records cannot be silently lost; one clean, recoverable baseline | Done. Approved by Codex at `be8756b`, December 2026 |
-| 2. Data ownership | People can export, restore and delete everything | 2.1, backup and restore: approved by Codex at `80619a9`, December 2026. 2.2, interrupted changes: approved by Codex at `03d29ae`, December 2026. 2.3, deleting everything: approved by Codex at `ae1ff17`, December 2026. 2.4, storage reliability: Codex approved H4 and H5 of its first review and asked for four more corrections (H1-A, H2-C, H2-D, H3-A); made, awaiting its check. None checked on an iPhone yet. The rest not authorized |
+| 2. Data ownership | People can export, restore and delete everything | 2.1, backup and restore: approved by Codex at `80619a9`, December 2026. 2.2, interrupted changes: approved by Codex at `03d29ae`, December 2026. 2.3, deleting everything: approved by Codex at `ae1ff17`, December 2026. 2.4, storage reliability: Codex has approved everything but two last corrections (H3-B, checking what was kept before a change; H1-B, deleting everything from the damaged-storage screen); made, awaiting its check. None checked on an iPhone yet. The rest not authorized |
 | 3. Product identity | One clear, finished-looking app | Not authorized |
 | 4. Signature experience | Journey delivers its payoff | Not authorized |
 | 5. Production hardening | A trustworthy release build | Not authorized |

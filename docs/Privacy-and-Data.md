@@ -41,7 +41,7 @@ As with any request, these services see the phone's network address. Nothing els
 
 **VITA leaves a small file saying that records were kept here**, so it can tell damaged storage from a new phone. It holds no records, only the names of lists it could not read, or that a restore replaced or wrote, which can include a date. It may be in an iPhone backup. Deleting everything deletes it, except as said below.
 
-**While a long list is being saved, a second file holds what the list held before**, so it can be put back if saving fails or is cut off. It is deleted once the save is confirmed, or at a later opening. It stays on the phone but could be in an iPhone backup made in that moment. Deleting everything deletes it.
+**While a long list is being saved, a second file holds what the list held before**, so it can be put back if saving fails or is cut off. It is deleted once the save is confirmed, or at a later opening. If it turns out to be damaged, VITA neither uses nor deletes it, and doesn't open. It stays on the phone but could be in an iPhone backup made in that moment. Deleting everything deletes it.
 
 **A change to two records leaves a short note on the phone** until both are saved, so it can be put right if the app closes in between. It holds the records being changed, stays with VITA's other records, and is deleted when the change is complete. One that cannot be read, or does not match the records, is kept and is included in backups.
 
@@ -49,7 +49,7 @@ As with any request, these services see the phone's network address. Nothing els
 
 ## Deleting everything
 
-Settings › Delete Everything. It explains, offers a backup first, and asks. It cannot be undone; only a backup saved elsewhere brings records back.
+Settings › Delete Everything, and the screens VITA shows when a restore can't be settled or its storage is damaged. In Settings it explains, offers a backup first, and asks. It cannot be undone; only a backup saved elsewhere brings records back.
 
 | Deleted | Not deleted |
 |---|---|

@@ -12,14 +12,14 @@ What changed for the people using VITA, and what developers must know. Newest fi
 - **Delete Everything** in Settings: every record, photo and setting VITA keeps on your iPhone, including anything it can't read or show. It offers a backup first, asks, finishes even if VITA closes in the middle, and says it is done only once it has checked. If iOS may still hold a temporary copy of a backup you chose, it says that instead of "Everything was deleted". Backups you saved elsewhere are not touched.
 - **VITA puts right a change the app closed in the middle of**, and says so the next time it opens: a dose marked as taken, a day cleared or put back, a dose moved to another date, a Journey being started, a photo being added or deleted. It never deletes a dose to do it.
 - **VITA can't find your records:** if iOS loses VITA's records, or your phone was set up from an iPhone backup, VITA says so and changes nothing until you decide. It used to open as if it were new.
-- **Delete Everything** is also on the screen shown when a restore can be neither finished nor undone. It explains what is lost and asks separately.
+- **Delete Everything** is also on the screen shown when a restore can be neither finished nor undone. It explains what is lost and asks separately. It is also on the screen shown when VITA can't find or open your records.
 
 **Fixed**
 
 - A list that iOS failed to read once could look empty the next time, and the next save could then erase it. It stays marked as unreadable, and VITA saves nothing until it has been opened again.
 - A save tried again after a failure could be reported as saved without being stored.
 - After a save or deletion that failed, VITA could show the wrong version of a long list, and the next change then stored it. A failed deletion could become real, a retried entry could appear twice, and a backup could miss a record. VITA now puts the old version back first, and if it can't, changes nothing in that list and makes no backup until it can.
-- The same could happen if VITA's code started again in the middle of such a save. What the list held is now kept in a file until the save is confirmed, and put back when VITA opens if it never was.
+- The same could happen if VITA's code started again in the middle of such a save. What the list held is now kept in a file until the save is confirmed, and put back when VITA opens if it never was. That file is checked first: a damaged one is never used, and VITA then changes nothing.
 - If the file that says records were kept here could not be read, or was damaged, VITA opened as usual. It now asks to try again, and leaves the file as it is.
 - A phone set up only by restoring a backup had nothing to show that records were kept there, so losing them again looked like a new phone.
 - Delete Everything could miss a long list that iOS failed to delete. It now blanks every list first, and says when it can't confirm that everything is gone, also if iOS loses track of the records in the middle. It also reaches what an earlier restore replaced, and long notes about unfinished changes.

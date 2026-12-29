@@ -14,7 +14,7 @@ VITA is an **advanced prototype**. It is not ready for TestFlight or the App Sto
 - [x] Interrupted changes settled at launch approved by Codex (`03d29ae`), tested with invented data
 - [ ] Interrupted changes checked on a real iPhone
 - [x] Delete everything approved by Codex (`ae1ff17`), tested with invented data
-- [ ] Storage reliability, and deleting everything from a restore that cannot be settled: built, corrected after Codex's review (H1–H5) and tested with invented data; needs Codex's check
+- [ ] Storage reliability, and deleting everything from a restore that cannot be settled: built, corrected after Codex's reviews (last: H3-B, H1-B) and tested with invented data; needs Codex's check
 - [ ] Storage reliability checked on a real iPhone: the day changing at midnight and with the time zone; an update over existing records opens as usual
 - [ ] **Required:** people can see and settle the records VITA is keeping, and make a backup when one list cannot be read (roadmap, start of phase 5)
 - [ ] Delete everything checked on a real iPhone **that holds no real records**
